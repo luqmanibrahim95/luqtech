@@ -50,7 +50,7 @@ async function loadProcedureList() {
             result.procedures.forEach(proc => {
 
                 html += `
-                    <div class="procedure-item">
+                    <div class="card procedure-item">
 
                         <strong
                             style="cursor:pointer;color:blue"

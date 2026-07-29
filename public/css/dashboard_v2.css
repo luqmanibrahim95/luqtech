@@ -79,3 +79,29 @@
     color:#2f4f90;
 
 }
+
+/* ===============================
+   CONTENT AREA
+================================*/
+
+.center-panel{
+
+    background:#f4f7fb;
+
+    padding:30px;
+
+    min-height:100vh;
+
+}
+
+.content{
+
+    background:white;
+
+    border-radius:15px;
+
+    box-shadow:0 5px 15px rgba(0,0,0,.08);
+
+    padding:25px;
+
+}
