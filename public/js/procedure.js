@@ -1,3 +1,22 @@
+function getStatusBadge(status) {
+
+    switch (status.toLowerCase()) {
+
+        case "draft":
+            return "badge badge-draft";
+
+        case "released":
+            return "badge badge-release";
+
+        case "obsolete":
+            return "badge badge-obsolete";
+
+        default:
+            return "badge";
+    }
+
+}
+
 async function loadProcedureList() {
 
     const centerPanel =
@@ -55,7 +74,7 @@ async function loadProcedureList() {
                     <div class="card procedure-item">
 
                         <strong
-                            style="cursor:pointer;color:blue"
+                            class="procedure-code"
                             onclick="openProcedure(${proc.id})">
 
                             ${proc.procedure_code}
@@ -67,13 +86,14 @@ async function loadProcedureList() {
 
                         <br>
 
-                        Revision:
-                        ${proc.revision_no}
-
-                        |
-
-                        Status:
-                        ${proc.status}
+                        <div style="margin-top:10px;">
+                            <span class="badge badge-revision">
+                                Rev.${proc.revision_no}
+                            </span>
+                            <span class="${getStatusBadge(proc.status)}">
+                                 ${proc.status}
+                            </span>
+                        </div>
 
                         <hr>
 

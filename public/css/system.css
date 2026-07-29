@@ -264,3 +264,79 @@ body{
     background:#dbe4ef;
 
 }
+
+/* ===================================
+   BADGE COMPONENT
+=================================== */
+
+.badge{
+
+    display:inline-block;
+
+    padding:5px 12px;
+
+    border-radius:20px;
+
+    font-size:12px;
+
+    font-weight:600;
+
+    margin-right:8px;
+
+}
+
+.badge-revision{
+
+    background:#DBEAFE;
+
+    color:#1D4ED8;
+
+}
+
+.badge-draft{
+
+    background:#FEF3C7;
+
+    color:#92400E;
+
+}
+
+.badge-release{
+
+    background:#DCFCE7;
+
+    color:#166534;
+
+}
+
+.badge-obsolete{
+
+    background:#FEE2E2;
+
+    color:#991B1B;
+
+}
+
+/* ===================================
+   PROCEDURE COMPONENT
+=================================== */
+
+.procedure-code{
+
+    color:var(--primary);
+
+    font-size:22px;
+
+    font-weight:700;
+
+    cursor:pointer;
+
+    text-decoration:none;
+
+}
+
+.procedure-code:hover{
+
+    color:var(--primary-dark);
+
+}
