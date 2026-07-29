@@ -1,0 +1,81 @@
+/* ========================================
+   LUQTECH DASHBOARD V2
+======================================== */
+
+/* Header */
+.header{
+
+    background: linear-gradient(135deg,#2f4f90,#203864);
+
+    height:70px;
+
+    display:flex;
+
+    justify-content:space-between;
+
+    align-items:center;
+
+    padding:0 24px;
+
+    color:white;
+
+    box-shadow:0 4px 12px rgba(0,0,0,.15);
+
+}
+
+/* Logo */
+.left-section{
+
+    display:flex;
+
+    align-items:center;
+
+    gap:12px;
+
+    font-size:32px;
+
+    font-weight:700;
+
+}
+
+/* Title */
+
+.left-section span{
+
+    font-size:18px;
+
+    font-weight:600;
+
+    letter-spacing:.5px;
+
+}
+
+/* Menu Button */
+
+.menu-button{
+
+    width:45px;
+
+    height:45px;
+
+    border:none;
+
+    border-radius:10px;
+
+    background:rgba(255,255,255,.15);
+
+    color:white;
+
+    cursor:pointer;
+
+    transition:.2s;
+
+}
+
+.menu-button:hover{
+
+    background:white;
+
+    color:#2f4f90;
+
+}

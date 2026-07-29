@@ -98,3 +98,51 @@ body{
     cursor:pointer;
 
 }
+
+/* ===========================
+   SIDEBAR
+=========================== */
+
+.left-panel{
+
+    width:260px;
+
+    background:#ffffff;
+
+    border-right:1px solid var(--border);
+
+    padding:20px;
+
+    box-sizing:border-box;
+
+}
+
+.left-panel button{
+
+    width:100%;
+
+    text-align:left;
+
+    border:none;
+
+    background:white;
+
+    padding:12px 15px;
+
+    border-radius:10px;
+
+    cursor:pointer;
+
+    font-size:15px;
+
+    transition:.2s;
+
+}
+
+.left-panel button:hover{
+
+    background:#eef4ff;
+
+    color:var(--primary);
+
+}
