@@ -30,8 +30,10 @@ async function loadProcedureList() {
 
                 <h2>📄 Senarai Prosedur</h2>
 
-                <button onclick="showAddProcedureForm()">
-                    ➕ Tambah Prosedur
+                <button
+                class="btn btn-primary"
+                onclick="showAddProcedureForm()">
+                ➕ Tambah Procedure
                 </button>
 
                 <hr>
@@ -74,14 +76,19 @@ async function loadProcedureList() {
                         ${proc.status}
 
                         <hr>
-                                                
-                        <button onclick="editProcedure(${proc.id})">
-                            ✏ Edit
+
+                        <button
+                        class="btn btn-secondary"
+                        onclick="editProcedure(${proc.id})">
+                        ✏ Edit
                         </button>
 
-                        <button onclick="deleteProcedure(${proc.id})">
-                            🗑 Delete
+                        <button
+                        class="btn btn-danger"
+                        onclick="deleteProcedure(${proc.id})">
+                        🗑 Delete
                         </button>
+
                         <br><br>
 
                     </div>
