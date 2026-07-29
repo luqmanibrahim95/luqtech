@@ -1,0 +1,100 @@
+/* ========================================
+   LUQMANAGEMENT UI SYSTEM
+======================================== */
+
+:root{
+
+    --primary:#2f4f90;
+    --primary-dark:#203864;
+
+    --background:#f4f7fb;
+
+    --card:#ffffff;
+
+    --border:#d9e2ef;
+
+    --text:#1f2937;
+
+    --text-light:#6b7280;
+
+    --success:#16a34a;
+
+    --warning:#f59e0b;
+
+    --danger:#dc2626;
+
+    --radius:12px;
+
+    --shadow:0 4px 12px rgba(0,0,0,.08);
+
+}
+
+body{
+
+    margin:0;
+
+    font-family:
+        "Segoe UI",
+        sans-serif;
+
+    background:
+        var(--background);
+
+    color:
+        var(--text);
+
+}
+
+/* ===========================
+   HEADER
+=========================== */
+
+.header{
+
+    height:65px;
+
+    background:var(--primary);
+
+    color:white;
+
+    display:flex;
+
+    justify-content:space-between;
+
+    align-items:center;
+
+    padding:0 25px;
+
+    box-shadow:var(--shadow);
+
+}
+
+.header .left-section{
+
+    font-size:28px;
+
+    font-weight:600;
+
+}
+
+.header .right-section{
+
+    display:flex;
+
+    align-items:center;
+
+}
+
+.menu-button{
+
+    background:transparent;
+
+    border:none;
+
+    color:white;
+
+    font-size:28px;
+
+    cursor:pointer;
+
+}
