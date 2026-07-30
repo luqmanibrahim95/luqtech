@@ -82,11 +82,15 @@ async function loadProcedureList() {
                         </strong>
                         <br>
 
-                        ${proc.procedure_name}
+                        <div class="procedure-name">
+
+                            ${proc.procedure_name} 
+
+                        </div>
 
                         <br>
 
-                        <div style="margin-top:10px;">
+                        <div class="procedure-meta">
                             <span class="badge badge-revision">
                                 Rev.${proc.revision_no}
                             </span>
