@@ -99,8 +99,6 @@ async function loadProcedureList() {
                             </span>
                         </div>
 
-                        <hr>
-
                         <button
                         class="btn btn-secondary"
                         onclick="editProcedure(${proc.id})">
