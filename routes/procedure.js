@@ -1,6 +1,57 @@
 const express = require('express');
 const router = express.Router();
+
+const multer = require("multer");
+const path = require("path");
+const fs = require("fs");
+
 const pool = require('../db/db');
+
+const uploadFolder = path.join(
+    __dirname,
+    "../public/uploads/procedures"
+);
+
+if (!fs.existsSync(uploadFolder)) {
+    fs.mkdirSync(uploadFolder, { recursive: true });
+}
+
+const storage = multer.diskStorage({
+
+    destination(req, file, cb) {
+        cb(null, uploadFolder);
+    },
+
+    filename(req, file, cb) {
+
+        const ext = path.extname(file.originalname);
+
+        cb(
+            null,
+            Date.now() + ext
+        );
+
+    }
+
+});
+
+const upload = multer({
+
+    storage,
+
+    fileFilter(req, file, cb) {
+
+        if (file.mimetype !== "application/pdf") {
+
+            return cb(new Error("PDF sahaja dibenarkan."));
+
+        }
+
+        cb(null, true);
+
+    }
+
+});
 
 // ===============================
 // Tambah Procedure
@@ -318,5 +369,62 @@ router.put('/content/:id', async (req, res) => {
     }
 
 });
+
+// ===============================
+// Upload Procedure PDF
+// ===============================
+router.post(
+    "/upload-pdf/:id",
+    upload.single("pdf"),
+    async (req, res) => {
+
+        try {
+
+            if (!req.file) {
+
+                return res.status(400).json({
+                    success: false,
+                    message: "Tiada PDF dipilih."
+                });
+
+            }
+
+            const pdfPath =
+                "/uploads/procedures/" + req.file.filename;
+
+            await pool.query(
+
+                `UPDATE procedures
+                 SET pdf_file = ?
+                 WHERE id = ?`,
+
+                [
+                    pdfPath,
+                    req.params.id
+                ]
+
+            );
+
+            res.json({
+
+                success: true,
+                pdf: pdfPath
+
+            });
+
+        } catch (err) {
+
+            console.error(err);
+
+            res.status(500).json({
+
+                success: false
+
+            });
+
+        }
+
+    }
+);
 
 module.exports = router;

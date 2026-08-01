@@ -426,26 +426,71 @@ async function openProcedure(id) {
 
             <hr>
 
-            <h3>Content</h3>
+           <h3>📄 Procedure Document</h3>
 
-            <textarea
-                id="procedureContent"
-                style="
-                    width:100%;
-                    min-height:500px;
-                "
-            >${proc.content || ''}</textarea>
+                <div class="pdf-box">
 
-            <br><br>
+                    ${
+                        proc.pdf_file
 
-            <button
-                onclick="saveProcedureContent(${proc.id})">
+                        ?
 
-                💾 Save Content
+                        `
 
-            </button>
+                        <iframe
+                            src="${proc.pdf_file}"
+                            class="pdf-viewer">
+                        </iframe>
 
-            <hr>
+                        <br>
+
+                        <a
+                            href="${proc.pdf_file}"
+                            target="_blank"
+                            class="btn btn-primary">
+
+                            📥 Download PDF
+
+                        </a>
+
+                        `
+
+                        :
+
+                        `
+
+                        <p
+                            style="
+                                color:#888;
+                                margin-bottom:15px;
+                            ">
+
+                            Tiada PDF dimuat naik.
+
+                        </p>
+
+                        `
+
+                    }
+
+                    <br>
+
+                    <input
+                        type="file"
+                        id="pdfUpload"
+                        accept="application/pdf">
+
+                    <button
+                        class="btn btn-primary"
+                        onclick="uploadProcedurePDF(${proc.id})">
+
+                        📤 Upload PDF
+
+                    </button>
+
+                </div>
+
+                <hr>
 
             <h3>
                 📋 Related Forms
@@ -501,7 +546,7 @@ async function openProcedure(id) {
     }
 
 }
-
+/*
 async function saveProcedureContent(id) {
 
     const content =
@@ -548,6 +593,72 @@ async function saveProcedureContent(id) {
         console.error(err);
 
         alert('Ralat sistem.');
+
+    }
+
+}
+*/
+
+async function uploadProcedurePDF(id) {
+
+    const file =
+        document
+        .getElementById("pdfUpload")
+        .files[0];
+
+    if (!file) {
+
+        alert("Sila pilih PDF dahulu.");
+
+        return;
+
+    }
+
+    const formData =
+        new FormData();
+
+    formData.append(
+        "pdf",
+        file
+    );
+
+    try {
+
+        const response =
+            await fetch(
+
+                `/api/procedures/upload-pdf/${id}`,
+
+                {
+
+                    method: "POST",
+
+                    body: formData
+
+                }
+
+            );
+
+        const result =
+            await response.json();
+
+        if (result.success) {
+
+            alert("PDF berjaya dimuat naik.");
+
+            openProcedure(id);
+
+        } else {
+
+            alert(result.message);
+
+        }
+
+    } catch (err) {
+
+        console.error(err);
+
+        alert("Upload gagal.");
 
     }
 
