@@ -58,9 +58,7 @@ const upload = multer({
 // ===============================
 router.post('/create', async (req, res) => {
 
-    const user = req.cookies.user
-        ? JSON.parse(req.cookies.user)
-        : null;
+    const user = req.user || null;
 
     const {
         procedure_name,
@@ -135,9 +133,7 @@ router.post('/create', async (req, res) => {
 // ===============================
 router.get('/list', async (req, res) => {
 
-    const user = req.cookies.user
-        ? JSON.parse(req.cookies.user)
-        : null;
+    const user = req.user || null;
 
     if (!user || !user.company_id) {
         return res.status(401).json({

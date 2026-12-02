@@ -106,6 +106,10 @@ window.loadPlanningCalendar = function () {
         window.selectedEventId = selectedEvent.id;
 
         document.getElementById('taskName').value = selectedEvent.title;
+
+        document.getElementById('projectSelect').value =
+          selectedEvent.extendedProps.project_id || '';
+
         document.getElementById('startDate').value = selectedEvent.startStr;
         document.getElementById('endDate').value = formatDateBack(selectedEvent.end);
         document.getElementById('colorPicker').value = selectedEvent.backgroundColor;
@@ -140,7 +144,11 @@ window.loadPlanningCalendar = function () {
               end: adjustedEnd.toISOString().split('T')[0],
               color: task.color,
               allDay: true,
-              id: task.id
+              id: task.id,
+              extendedProps: {
+                project_id: task.project_id,
+                project_name: task.project_name
+              }
             });
           });
         }
@@ -279,6 +287,7 @@ window.loadPlanningCalendar = function () {
     const updatedStart = document.getElementById('startDate').value;
     const updatedEnd = document.getElementById('endDate').value;
     const updatedColor = document.getElementById('colorPicker').value;
+    const updatedProjectId = document.getElementById('projectSelect').value;
 
     if (!updatedTitle || !updatedStart || !updatedEnd) {
       alert("Sila isi semua maklumat dengan lengkap.");
@@ -289,7 +298,13 @@ window.loadPlanningCalendar = function () {
     fetch(`/api/planning-tasks/${taskId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: updatedTitle, start: updatedStart, end: updatedEnd, color: updatedColor })
+      body: JSON.stringify({
+        title: updatedTitle,
+        start: updatedStart,
+        end: updatedEnd,
+        color: updatedColor,
+        project_id: updatedProjectId
+      })
     })
     .then(res => res.json())
     .then(data => {

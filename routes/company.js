@@ -32,7 +32,7 @@ router.get('/search-company', async (req, res) => {
 // POST /api/register-company
 router.post('/register-company', async (req, res) => {
   const { company_name, address = '', phone = '', email = '' } = req.body;
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   const userId = user?.id;
 
   if (!userId) {
@@ -74,10 +74,19 @@ router.post('/register-company', async (req, res) => {
       is_admin: 1
     };
 
-    res.clearCookie('user');
+    res.clearCookie('user', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      path: '/'
+    });
+
     res.cookie('user', JSON.stringify(updatedUser), {
-      httpOnly: false,
-      sameSite: 'lax'
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      signed: true,
+      path: '/'
     });
 
     res.json({ success: true, message: 'Syarikat berjaya didaftarkan dan anda kini admin!' });
@@ -90,7 +99,7 @@ router.post('/register-company', async (req, res) => {
 // POST /api/join-request
 router.post('/join-request', async (req, res) => {
   const { company_name } = req.body;
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
 
   if (!user || !user.id) {
     return res.status(401).json({ success: false, message: 'Sesi tidak sah.' });
@@ -131,7 +140,7 @@ router.post('/join-request', async (req, res) => {
 
 // GET /api/join-requests → untuk admin tengok semua permintaan syarikat dia
 router.get('/join-requests', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
 
   if (!user || !user.is_admin || !user.company_id) {
     return res.status(403).json({ success: false, message: 'Tidak dibenarkan.' });
@@ -156,7 +165,7 @@ router.get('/join-requests', async (req, res) => {
 // POST /api/approve-request → untuk admin lulus / tolak permintaan
 router.post('/approve-request', async (req, res) => {
   const { request_id, approve } = req.body;
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
 
   if (!user || !user.is_admin || !user.company_id) {
     return res.status(403).json({ success: false, message: 'Tidak dibenarkan.' });
@@ -191,7 +200,7 @@ router.post('/approve-request', async (req, res) => {
 
 // POST /api/leave-company
 router.post('/leave-company', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   if (!user || !user.email) {
     return res.status(401).json({ success: false, message: 'Sesi tidak sah.' });
   }
@@ -208,7 +217,7 @@ router.post('/leave-company', async (req, res) => {
 
 // GET /api/company-members → senarai pengguna dalam syarikat
 router.get('/company-members', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
 
   if (!user || !user.is_admin || !user.company_id) {
     return res.status(403).json({ success: false, message: 'Tidak dibenarkan.' });
@@ -232,7 +241,7 @@ router.get('/company-members', async (req, res) => {
 // POST /api/remove-member → hanya admin boleh keluarkan staf dari syarikat
 router.post('/remove-member', async (req, res) => {
   const { user_id } = req.body;
-  const admin = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const admin = req.user;
 
   if (!admin || !admin.is_admin || !admin.company_id) {
     return res.status(403).json({ success: false, message: 'Akses ditolak.' });
@@ -260,7 +269,7 @@ router.post('/remove-member', async (req, res) => {
 // POST /api/promote-admin → naik taraf pengguna kepada admin (oleh admin)
 router.post('/promote-admin', async (req, res) => {
   const { user_id } = req.body;
-  const admin = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const admin = req.user;
 
   if (!admin || !admin.is_admin || !admin.company_id) {
     return res.status(403).json({ success: false, message: 'Akses ditolak.' });

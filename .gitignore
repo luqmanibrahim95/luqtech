@@ -1,2 +1,15 @@
 .env
 node_modules/
+
+# User uploaded documents
+storage/
+public/uploads/procedures/
+
+# Temporary file
+/type
+
+# Database backups and structure exports
+luqtech_railway_full_backup.sql
+luqtech_railway_structure.sql
+luqtech_local_structure.sql
+luqtech_railway_full_backup_xampp.sql

@@ -1,0 +1,312 @@
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const multer = require('multer');
+const router = express.Router();
+const pool = require('../db/db');
+
+const STORAGE_DIR = path.join(__dirname, '..', 'storage', 'workspace');
+fs.mkdirSync(STORAGE_DIR, { recursive: true });
+
+const allowedMimeTypes = new Set([
+  'application/pdf', 'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain', 'text/csv', 'image/png', 'image/jpeg', 'image/webp'
+]);
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, STORAGE_DIR),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase().slice(0, 12);
+    cb(null, `${crypto.randomUUID()}${ext}`);
+  }
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!allowedMimeTypes.has(file.mimetype)) return cb(new Error('Jenis fail ini belum disokong.'));
+    cb(null, true);
+  }
+});
+
+async function getUser(req) {
+  if (!req.user?.id) return null;
+  const [rows] = await pool.query(
+    'SELECT id, company_id, is_admin, status FROM users WHERE id = ?', [req.user.id]
+  );
+  if (!rows.length || rows[0].status !== 'active') return null;
+  return rows[0];
+}
+
+function canAccessMenu(user, menu) {
+  if (!user || !menu) return false;
+  if (menu.menu_scope === 'company') {
+    return !!user.company_id && Number(user.company_id) === Number(menu.company_id);
+  }
+  return menu.menu_scope === 'personal' && Number(menu.user_id) === Number(user.id);
+}
+
+async function getAccessibleFolder(user, menuId) {
+  const [rows] = await pool.query(
+    `SELECT id, company_id, user_id, menu_scope, menu_name, menu_icon, parent_id
+     FROM sidebar_menus WHERE id = ? AND menu_type = 'folder' AND is_active = 1`,
+    [menuId]
+  );
+  if (!rows.length || !canAccessMenu(user, rows[0])) return null;
+  return rows[0];
+}
+
+function safeError(res, err, fallback) {
+  console.error('Workspace API Error:', err);
+  return res.status(500).json({ success: false, message: fallback });
+}
+
+// GET /api/workspace/:menuId — folder contents
+router.get('/:menuId', async (req, res) => {
+  try {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
+    const menuId = Number(req.params.menuId);
+    if (!Number.isSafeInteger(menuId) || menuId <= 0) return res.status(400).json({ success: false, message: 'Folder tidak sah.' });
+    const folder = await getAccessibleFolder(user, menuId);
+    if (!folder) return res.status(404).json({ success: false, message: 'Folder tidak dijumpai atau tiada akses.' });
+
+    const [folders] = await pool.query(
+      `SELECT id, company_id, user_id, menu_name, menu_icon, menu_scope, parent_id
+       FROM sidebar_menus
+       WHERE parent_id = ? AND menu_type = 'folder' AND is_active = 1
+       ORDER BY sort_order, id`, [menuId]
+    );
+    const visibleFolders = folders.filter(item => canAccessMenu(user, item));
+    const [items] = await pool.query(
+      `SELECT id, item_type, item_name, mime_type, file_size, created_at, updated_at
+       FROM workspace_items WHERE menu_id = ? ORDER BY item_type, item_name`, [menuId]
+    );
+    res.json({ success: true, folder, folders: visibleFolders, items });
+  } catch (err) { return safeError(res, err, 'Gagal memuatkan kandungan Workspace.'); }
+});
+
+
+// PUT /api/workspace/items/:itemId/move — move a file or note without re-uploading
+router.put('/items/:itemId/move', async (req, res) => {
+  try {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
+
+    const itemId = Number(req.params.itemId);
+    const destinationId = Number(req.body.menu_id);
+    if (!Number.isSafeInteger(itemId) || itemId <= 0 ||
+        !Number.isSafeInteger(destinationId) || destinationId <= 0) {
+      return res.status(400).json({ success: false, message: 'Item atau folder destinasi tidak sah.' });
+    }
+
+    const [itemRows] = await pool.query(
+      `SELECT wi.id, wi.item_type, wi.menu_id, sm.company_id AS source_company_id,
+              sm.user_id AS source_user_id, sm.menu_scope AS source_scope
+       FROM workspace_items wi
+       JOIN sidebar_menus sm ON sm.id = wi.menu_id
+       WHERE wi.id = ? AND sm.is_active = 1`, [itemId]
+    );
+    if (!itemRows.length) return res.status(404).json({ success: false, message: 'Fail atau nota tidak dijumpai.' });
+    const item = itemRows[0];
+    if (!canAccessMenu(user, {
+      menu_scope: item.source_scope,
+      company_id: item.source_company_id,
+      user_id: item.source_user_id
+    })) return res.status(404).json({ success: false, message: 'Item tidak dijumpai atau tiada akses.' });
+
+    const destination = await getAccessibleFolder(user, destinationId);
+    if (!destination) return res.status(404).json({ success: false, message: 'Folder destinasi tidak dijumpai atau tiada akses.' });
+
+    const sameWorkspace = destination.menu_scope === item.source_scope &&
+      (item.source_scope === 'company'
+        ? Number(destination.company_id) === Number(item.source_company_id)
+        : Number(destination.user_id) === Number(item.source_user_id));
+    if (!sameWorkspace) {
+      return res.status(403).json({ success: false, message: 'Item hanya boleh dipindahkan dalam Workspace yang sama.' });
+    }
+    if (item.source_scope === 'company' && Number(user.is_admin) !== 1 && user.is_admin !== true) {
+      return res.status(403).json({ success: false, message: 'Hanya admin syarikat boleh memindahkan item dalam Company Workspace.' });
+    }
+    if (Number(item.menu_id) === destinationId) {
+      return res.json({ success: true, message: 'Item sudah berada dalam folder ini.' });
+    }
+
+    await pool.query(
+      `UPDATE workspace_items SET menu_id = ?, company_id = ?, user_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [destinationId,
+       destination.menu_scope === 'company' ? destination.company_id : null,
+       destination.menu_scope === 'personal' ? user.id : null,
+       itemId]
+    );
+    return res.json({ success: true, message: 'Item berjaya dipindahkan.' });
+  } catch (err) {
+    return safeError(res, err, 'Gagal memindahkan item.');
+  }
+});
+
+// POST /api/workspace/:menuId/notes — create a note
+router.post('/:menuId/notes', async (req, res) => {
+  try {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
+    const menuId = Number(req.params.menuId);
+    const folder = await getAccessibleFolder(user, menuId);
+    if (!folder) return res.status(404).json({ success: false, message: 'Folder tidak dijumpai atau tiada akses.' });
+    const name = typeof req.body.item_name === 'string' ? req.body.item_name.trim() : '';
+    const content = typeof req.body.note_content === 'string' ? req.body.note_content : '';
+    if (!name || name.length > 150 || !content.trim() || content.length > 100000) {
+      return res.status(400).json({ success: false, message: 'Nama dan kandungan nota diperlukan. Had kandungan ialah 100,000 aksara.' });
+    }
+    await pool.query(
+      `INSERT INTO workspace_items (menu_id, company_id, user_id, item_type, item_name, note_content)
+       VALUES (?, ?, ?, 'note', ?, ?)`,
+      [menuId, folder.menu_scope === 'company' ? folder.company_id : null,
+       folder.menu_scope === 'personal' ? user.id : null, name, content]
+    );
+    res.json({ success: true, message: 'Nota berjaya disimpan.' });
+  } catch (err) { return safeError(res, err, 'Gagal menyimpan nota.'); }
+});
+
+// POST /api/workspace/:menuId/upload — upload a private workspace file
+router.post('/:menuId/upload', (req, res) => {
+  upload.single('workspace_file')(req, res, async err => {
+    if (err) return res.status(400).json({ success: false, message: err.message || 'Upload gagal.' });
+    let savedFile = req.file;
+    try {
+      const user = await getUser(req);
+      if (!user) {
+        if (savedFile) fs.unlink(savedFile.path, () => {});
+        return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
+      }
+      const menuId = Number(req.params.menuId);
+      const folder = await getAccessibleFolder(user, menuId);
+      if (!folder) {
+        if (savedFile) fs.unlink(savedFile.path, () => {});
+        return res.status(404).json({ success: false, message: 'Folder tidak dijumpai atau tiada akses.' });
+      }
+      if (!savedFile) return res.status(400).json({ success: false, message: 'Sila pilih fail.' });
+      const displayName = path.basename(savedFile.originalname).slice(0, 180);
+      await pool.query(
+        `INSERT INTO workspace_items
+         (menu_id, company_id, user_id, item_type, item_name, file_name, mime_type, file_size, storage_path)
+         VALUES (?, ?, ?, 'file', ?, ?, ?, ?, ?)`,
+        [menuId, folder.menu_scope === 'company' ? folder.company_id : null,
+         folder.menu_scope === 'personal' ? user.id : null, displayName,
+         savedFile.originalname, savedFile.mimetype, savedFile.size, savedFile.filename]
+      );
+      res.json({ success: true, message: 'Fail berjaya dimuat naik.' });
+    } catch (uploadErr) {
+      if (savedFile) fs.unlink(savedFile.path, () => {});
+      return safeError(res, uploadErr, 'Gagal menyimpan fail.');
+    }
+  });
+});
+
+// GET /api/workspace/note/:itemId — read a note with folder access check
+router.get('/note/:itemId', async (req, res) => {
+  try {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
+    const itemId = Number(req.params.itemId);
+    const [rows] = await pool.query(
+      `SELECT wi.id, wi.item_name, wi.note_content, sm.company_id AS folder_company_id,
+              sm.user_id AS folder_user_id, sm.menu_scope
+       FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id
+       WHERE wi.id = ? AND wi.item_type = 'note'`, [itemId]
+    );
+    if (!rows.length || !canAccessMenu(user, {
+      menu_scope: rows[0].menu_scope,
+      company_id: rows[0].folder_company_id,
+      user_id: rows[0].folder_user_id
+    })) return res.status(404).json({ success: false, message: 'Nota tidak dijumpai.' });
+    res.json({ success: true, note: rows[0] });
+  } catch (err) { return safeError(res, err, 'Gagal membuka nota.'); }
+});
+
+// GET /api/workspace/preview/:itemId — authenticated inline PDF preview
+router.get('/preview/:itemId', async (req, res) => {
+  try {
+    const user = await getUser(req);
+    if (!user) return res.status(401).send('Sila login dahulu.');
+    const itemId = Number(req.params.itemId);
+    if (!Number.isSafeInteger(itemId) || itemId <= 0) return res.status(400).send('Fail tidak sah.');
+    const [rows] = await pool.query(
+      `SELECT wi.*, sm.company_id AS folder_company_id, sm.user_id AS folder_user_id, sm.menu_scope
+       FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id
+       WHERE wi.id = ? AND wi.item_type = 'file' AND sm.is_active = 1`, [itemId]
+    );
+    if (!rows.length || !canAccessMenu(user, {
+      menu_scope: rows[0].menu_scope,
+      company_id: rows[0].folder_company_id,
+      user_id: rows[0].folder_user_id
+    })) return res.status(404).send('Fail tidak dijumpai.');
+    if (rows[0].mime_type !== 'application/pdf') return res.status(415).send('Preview tersedia untuk fail PDF sahaja.');
+    const filePath = path.join(STORAGE_DIR, path.basename(rows[0].storage_path || ''));
+    if (!fs.existsSync(filePath)) return res.status(404).send('Fail fizikal tidak dijumpai.');
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store'
+    });
+    res.sendFile(filePath);
+  } catch (err) {
+    console.error('Workspace preview error:', err);
+    res.status(500).send('Gagal memaparkan PDF.');
+  }
+});
+
+// GET /api/workspace/download/:itemId — authenticated download
+router.get('/download/:itemId', async (req, res) => {
+  try {
+    const user = await getUser(req);
+    if (!user) return res.status(401).send('Sila login dahulu.');
+    const itemId = Number(req.params.itemId);
+    const [rows] = await pool.query(
+      `SELECT wi.*, sm.company_id AS folder_company_id, sm.user_id AS folder_user_id, sm.menu_scope
+       FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id
+       WHERE wi.id = ? AND wi.item_type = 'file' AND sm.is_active = 1`, [itemId]
+    );
+    if (!rows.length || !canAccessMenu(user, {
+      menu_scope: rows[0].menu_scope,
+      company_id: rows[0].folder_company_id,
+      user_id: rows[0].folder_user_id
+    })) return res.status(404).send('Fail tidak dijumpai.');
+    const filePath = path.join(STORAGE_DIR, path.basename(rows[0].storage_path || ''));
+    if (!fs.existsSync(filePath)) return res.status(404).send('Fail fizikal tidak dijumpai.');
+    res.download(filePath, rows[0].file_name || rows[0].item_name);
+  } catch (err) { console.error('Workspace download error:', err); res.status(500).send('Gagal memuat turun fail.'); }
+});
+
+// DELETE /api/workspace/items/:itemId — delete a note or file
+router.delete('/items/:itemId', async (req, res) => {
+  try {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
+    const itemId = Number(req.params.itemId);
+    const [rows] = await pool.query(
+      `SELECT wi.*, sm.company_id AS folder_company_id, sm.user_id AS folder_user_id, sm.menu_scope
+       FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id WHERE wi.id = ?`, [itemId]
+    );
+    if (!rows.length || !canAccessMenu(user, {
+      menu_scope: rows[0].menu_scope,
+      company_id: rows[0].folder_company_id,
+      user_id: rows[0].folder_user_id
+    })) return res.status(404).json({ success: false, message: 'Item tidak dijumpai.' });
+    if (rows[0].menu_scope === 'company' && Number(user.is_admin) !== 1 && user.is_admin !== true) {
+      return res.status(403).json({ success: false, message: 'Hanya admin syarikat boleh memadam item dalam Company Workspace.' });
+    }
+    await pool.query('DELETE FROM workspace_items WHERE id = ?', [itemId]);
+    if (rows[0].storage_path) fs.unlink(path.join(STORAGE_DIR, path.basename(rows[0].storage_path)), () => {});
+    res.json({ success: true, message: 'Item berjaya dipadam.' });
+  } catch (err) { return safeError(res, err, 'Gagal memadam item.'); }
+});
+
+module.exports = router;

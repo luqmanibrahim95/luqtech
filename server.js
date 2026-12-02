@@ -11,9 +11,15 @@ const PORT = process.env.PORT || 3000;
 // Middlewares
 const parseUser = require('./middleware/parseUser');
 
+const COOKIE_SECRET = process.env.COOKIE_SECRET;
+
+if (!COOKIE_SECRET) {
+  throw new Error('COOKIE_SECRET belum ditetapkan dalam environment variables.');
+}
+
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(express.json());
-app.use(cookieParser());
+app.use(cookieParser(COOKIE_SECRET));
 app.use(parseUser);
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -46,6 +52,8 @@ const formRoutes = require('./routes/forms');
 const orgChartRoute = require('./routes/org_chart');
 const departmentRoutes = require('./routes/department');
 const planningProjectRoutes = require('./routes/planning_projects');
+const sidebarRoutes = require('./routes/sidebar');
+const workspaceRoutes = require('./routes/workspace');
 
 app.use('/api', companyRoutes);
 app.use('/api', authRoutes);
@@ -55,7 +63,8 @@ app.use('/api/forms', formRoutes);
 app.use('/api/org-chart', orgChartRoute); 
 app.use('/api/departments', departmentRoutes);
 app.use('/api/planning-projects', planningProjectRoutes);
-
+app.use('/api/sidebar', sidebarRoutes);
+app.use('/api/workspace', workspaceRoutes);
 
 // Start server
 app.listen(PORT, () => {

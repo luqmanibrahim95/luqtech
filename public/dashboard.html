@@ -10,45 +10,97 @@
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
 </head>
 <body>
-  <div class="header">
+  <header class="header">
     <div class="left-section">
-      📁
-      <div>
-      <div style="font-size:28px;font-weight:bold;">
-      LUQTECH
-      </div>
-      <div style="font-size:12px;opacity:.8;">
-      Engineering Management System
-      </div>
+      <div class="brand-mark">⚡</div>
+      <div class="brand-copy">
+        <div class="brand-title">LUQTECH</div>
+        <div class="brand-subtitle">Engineering Management System</div>
       </div>
     </div>
     <div class="right-section">
-      <button class="menu-button" onclick="toggleDropdown()">☰</button>
-        <div class="dropdown" id="dropdownMenu">
-        <a href="#" onclick="openProfile()">Profil</a>
-        <a href="#" onclick="logout()">Log Keluar</a>
-        </div>
+      <button class="menu-button" type="button" onclick="toggleDropdown()" aria-label="Buka menu profil">☰</button>
+      <div class="dropdown" id="dropdownMenu">
+        <a href="#" onclick="openProfile(); return false;">Profil</a>
+        <a href="#" onclick="logout(); return false;">Log Keluar</a>
+      </div>
     </div>
+  </header>
+
+  <div class="main-container" id="appLayout">
+    <aside class="left-panel" id="appSidebar" aria-label="Navigasi utama">
+      <div class="sidebar-user">
+        <div class="user-avatar" id="sidebarAvatar">U</div>
+        <div class="sidebar-user-copy">
+          <strong id="user-name">Nama Pengguna</strong>
+          <span id="user-role">Pengguna</span>
+        </div>
+      </div>
+
+      <div class="sidebar-company" id="sidebarCompany">
+        <span class="sidebar-meta-label">SYARIKAT</span>
+        <strong id="user-company">Belum menyertai syarikat</strong>
+        <span id="user-department">Jabatan: -</span>
+      </div>
+
+      <section class="workspace-sidebar-section" aria-label="Workspace">
+        <div class="custom-menu-heading-row">
+          <div class="nav-group-label custom-menu-heading" id="customMenuHeading"><span>WORKSPACE</span></div>
+          <div class="custom-menu-more-wrap">
+            <button class="custom-menu-more-btn" id="customMenuMoreBtn" type="button" aria-label="Pilihan Workspace" aria-haspopup="true" aria-expanded="false" title="Pilihan Workspace">⋯</button>
+            <div class="custom-menu-dropdown" id="customMenuDropdown" hidden>
+              <button class="add-custom-menu" id="addCustomMenuBtn" type="button">＋ <span class="nav-label">Add Custom Menu</span></button>
+            </div>
+          </div>
+        </div>
+        <div id="customNavItems"></div>
+      </section>
+
+      <nav class="sidebar-nav" id="sidebarNav">
+        <div class="nav-group-label">WORK</div>
+        <button class="sidebar-link" type="button" data-action="procedure" title="Prosedur"><span class="nav-icon">▤</span><span class="nav-label">Prosedur</span></button>
+        <button class="sidebar-link" type="button" data-action="forms" title="Forms"><span class="nav-icon">▣</span><span class="nav-label">Forms</span></button>
+        <button class="sidebar-link" type="button" data-action="planning" title="Perancangan"><span class="nav-icon">▦</span><span class="nav-label">Perancangan</span></button>
+        <div class="nav-group-label management-label">MANAGEMENT</div>
+        <div id="companyNavItems"></div>
+        <div id="adminNavItems"></div>
+        <div id="personalNavItems"></div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="sidebar-footer-dot"></span>
+        <span class="sidebar-footer-label">LUQTECH Workspace</span>
+      </div>
+    </aside>
+
+    <button class="sidebar-toggle" id="sidebarToggle" type="button"
+            aria-label="Kecilkan sidebar" title="Kecilkan sidebar">‹</button>
+
+    <main class="center-panel" id="mainContent">
+      <!-- Kandungan dinamik modul dipaparkan di sini -->
+    </main>
   </div>
 
-  <div class="main-container">
-    <div class="left-panel">
-      <div><strong id="user-name">Nama Pengguna</strong></div>
-      <div id="user-email">user@email.com</div>
-      <div id="user-role">Role: Pengguna</div>
-      <div id="user-company">Syarikat: Nama Syarikat</div>
-      <div id="user-department">Jabatan: -</div>
-
-      <hr style="margin: 20px 0;">
-
-      <button onclick="loadProcedureList()">📄 Prosedur</button><br><br>
-      <button onclick="loadFormList()">📋 Forms</button><br><br>
-      <button onclick="loadPlanningCalendar()">📅 Perancangan</button>
-    </div>
-
-    <div class="center-panel">
-      <!-- Kandungan dinamik akan dipaparkan di sini -->
-    </div>
+  <div class="custom-menu-backdrop" id="customMenuBackdrop" hidden>
+    <section class="custom-menu-modal" role="dialog" aria-modal="true" aria-labelledby="customMenuTitle">
+      <div class="custom-menu-modal-head">
+        <div><h2 id="customMenuTitle">Add Custom Menu</h2><p>Cipta pautan atau folder dalam sidebar LUQTECH.</p></div>
+        <button type="button" class="custom-menu-close" id="closeCustomMenuBtn" aria-label="Tutup">×</button>
+      </div>
+      <form id="customMenuForm">
+        <label>Nama menu<input name="menu_name" maxlength="100" required placeholder="Contoh: Engineering" /></label>
+        <div class="custom-menu-form-grid">
+          <label>Jenis menu<select name="menu_type" id="customMenuType"><option value="folder">Folder</option><option value="link">Link</option></select></label>
+          <label>Ikon<select name="menu_icon"><option value="folder">📁 Folder</option><option value="briefcase">💼 Briefcase</option><option value="file-text">📄 Dokumen</option><option value="wrench">🔧 Engineering</option><option value="globe">🌐 Website</option><option value="book">📚 Buku</option><option value="layers">▤ Projek</option></select></label>
+        </div>
+        <label>Jenis pemilikan<select name="menu_scope" id="customMenuScope"><option value="personal">Personal – Saya sahaja</option><option value="company">Company – Semua ahli syarikat</option></select></label>
+        <label id="customMenuParentWrap">Letak di dalam folder (optional)<select name="parent_id" id="customMenuParent"><option value="">Sidebar utama</option></select></label>
+        <label id="customMenuUrlWrap" hidden>URL / pautan destinasi<input name="target_url" type="url" placeholder="https://example.com" /></label>
+        <p class="custom-menu-hint" id="customMenuHint">Folder boleh mengandungi submenu. Kandungan Workspace akan dibina dalam fasa seterusnya.</p>
+        <div class="custom-menu-form-actions"><button type="button" class="custom-menu-cancel" id="cancelCustomMenuBtn">Batal</button><button type="submit" class="custom-menu-save">Simpan Menu</button></div>
+        <div class="custom-menu-message" id="customMenuMessage" role="status"></div>
+      </form>
+    </section>
   </div>
 
   <!-- ✅ Script Section Dipindah ke Bawah -->

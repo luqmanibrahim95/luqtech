@@ -131,3 +131,471 @@
     box-shadow:0 2px 8px rgba(0,0,0,.08);
 
 }
+
+/* ========================================
+   LUQTECH EXPAND / COLLAPSE SIDEBAR
+======================================== */
+.header { position: relative; z-index: 20; }
+.brand-mark { width: 42px; height: 42px; display:grid; place-items:center; border-radius:12px; background:rgba(255,255,255,.16); font-size:23px; }
+.brand-copy { display:flex; flex-direction:column; gap:2px; }
+.brand-title { font-size:23px; line-height:1.1; font-weight:800; letter-spacing:.7px; }
+.brand-subtitle { font-size:11px; opacity:.78; font-weight:400; letter-spacing:.2px; }
+.main-container { --sidebar-current-width:260px; position:relative; display:flex; height:calc(100vh - 70px); min-height:0; overflow:hidden; }
+.left-panel { position:relative; --sidebar-width:260px; width:var(--sidebar-width); flex:0 0 var(--sidebar-width); padding:17px 13px 14px; display:flex; flex-direction:column; gap:13px; background:#fff; border-right:1px solid #e1e8f2; overflow-x:hidden; overflow-y:auto; transition:width .24s ease, flex-basis .24s ease, padding .24s ease; }
+.sidebar-topline { display:flex; align-items:center; justify-content:space-between; min-height:30px; padding:0 5px; }
+.sidebar-section-label,.nav-group-label,.sidebar-meta-label { color:#8493a8; font-size:11px; font-weight:800; letter-spacing:1.05px; white-space:nowrap; }
+.sidebar-toggle {
+  position:absolute;
+  top:50%;
+  left:247px; /* Updated by JS from the sidebar's actual rendered edge. */
+  z-index:40;
+  display:grid;
+  place-items:center;
+  width:27px;
+  height:70px;
+  padding:0;
+  transform:translateY(-50%);
+  border:1px solid #dce5f1;
+  border-left:0;
+  border-radius:0 10px 10px 0;
+  background:#f8faff;
+  color:#536987;
+  font-size:22px;
+  line-height:1;
+  cursor:pointer;
+  box-shadow:3px 2px 8px rgba(32,56,100,.10);
+  transition:background .2s, color .2s, box-shadow .2s;
+  will-change:left;
+}
+.sidebar-toggle:hover {
+  background:#edf3ff;
+  color:#2f4f90;
+  box-shadow:4px 3px 10px rgba(32,56,100,.15);
+}
+.sidebar-toggle:focus-visible {
+  outline:2px solid #8da6d4;
+  outline-offset:2px;
+}
+.sidebar-user { display:flex; align-items:center; gap:11px; padding:11px 9px; border:1px solid #edf1f6; border-radius:12px; min-width:0; }
+.user-avatar { flex:0 0 37px; width:37px; height:37px; display:grid; place-items:center; border-radius:11px; background:#e9effb; color:#2f4f90; font-weight:800; }
+.sidebar-user-copy { display:flex; flex-direction:column; min-width:0; gap:3px; }
+.sidebar-user-copy strong { color:#253650; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidebar-user-copy span { color:#718096; font-size:12px; }
+.sidebar-company { display:flex; flex-direction:column; gap:5px; padding:2px 9px 10px; border-bottom:1px solid #edf1f6; min-width:0; }
+.sidebar-company strong { color:#34445d; font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidebar-company > span:last-child { color:#78879b; font-size:11.5px; }
+.sidebar-nav { display:flex; flex-direction:column; gap:4px; flex:1; }
+.nav-group-label { padding:13px 10px 6px; font-size:11px; }
+.sidebar-link { display:flex; align-items:center; gap:12px; width:100%; min-height:42px; padding:0 11px; border:0; border-radius:9px; background:transparent; color:#64748b; text-align:left; font:500 14px 'Segoe UI',sans-serif; cursor:pointer; transition:background .18s,color .18s; white-space:nowrap; }
+.sidebar-link:hover { background:#f2f6fc; color:#2f4f90; }
+.sidebar-link.active { background:#eaf0fc; color:#2f4f90; font-weight:700; }
+.nav-icon { display:inline-flex; flex:0 0 21px; width:21px; justify-content:center; align-items:center; font-size:18px; color:inherit; }
+.nav-label { overflow:hidden; text-overflow:ellipsis; }
+.sidebar-footer { display:flex; align-items:center; gap:8px; padding:10px 9px 2px; color:#8492a6; font-size:11px; border-top:1px solid #edf1f6; white-space:nowrap; }
+.sidebar-footer-dot { width:7px; height:7px; border-radius:50%; background:#22c55e; box-shadow:0 0 0 3px #e8f8ee; }
+.center-panel { flex:1; min-width:0; min-height:0; height:100%; overflow:auto; padding:25px; }
+.sidebar-collapsed .left-panel { --sidebar-width:72px; padding:17px 9px 14px; }
+.main-container.sidebar-collapsed { --sidebar-current-width:72px; }
+.sidebar-collapsed .sidebar-topline { justify-content:center; padding:0; }
+.sidebar-collapsed .sidebar-section-label,.sidebar-collapsed .sidebar-user-copy,.sidebar-collapsed .sidebar-company,.sidebar-collapsed .nav-group-label,.sidebar-collapsed .nav-label,.sidebar-collapsed .sidebar-footer-label { display:none; }
+.sidebar-collapsed .sidebar-user { justify-content:center; padding:8px 0; border:0; }
+.sidebar-collapsed .sidebar-link { justify-content:center; padding:0; }
+.sidebar-collapsed .nav-icon { font-size:19px; }
+.sidebar-collapsed .sidebar-footer { justify-content:center; padding-top:14px; }
+.sidebar-collapsed .sidebar-toggle { font-size:22px; }
+@media (max-width:760px) {
+  .main-container { --sidebar-current-width:230px; height:calc(100vh - 70px); }
+  .left-panel { --sidebar-width:230px; position:fixed; z-index:30; top:70px; bottom:0; left:0; width:230px; flex-basis:230px; box-shadow:8px 0 24px rgba(20,39,70,.12); }
+  .sidebar-collapsed .left-panel { transform:translateX(-100%); width:230px; }
+  .main-container.sidebar-collapsed .sidebar-toggle { border-left:1px solid #dce5f1; border-radius:0 10px 10px 0; }
+  .center-panel { padding:17px; }
+  .brand-title { font-size:20px; }
+  .brand-subtitle { font-size:10px; }
+}
+
+
+/* CUSTOM SIDEBAR MENU */
+.custom-menu-tools{margin-top:8px;padding-top:10px;border-top:1px solid #edf1f6}
+.add-custom-menu{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 11px;border:1px dashed #cbd7e8;border-radius:9px;background:#f8faff;color:#2f4f90;font:600 12px 'Segoe UI',sans-serif;cursor:pointer;white-space:nowrap}
+.add-custom-menu:hover{background:#edf3ff;border-color:#8da6d4}
+.custom-menu-item{position:relative}
+.custom-menu-children{display:none;margin:0 0 4px 18px;padding-left:9px;border-left:1px solid #e1e8f2;flex-direction:column;gap:3px}
+.custom-menu-item.is-open>.custom-menu-children{display:flex}
+.custom-menu-folder{position:relative}
+.custom-menu-chevron{margin-left:auto;font-size:11px;transition:transform .18s}
+.custom-menu-item.is-open>.custom-menu-folder .custom-menu-chevron{transform:rotate(90deg)}
+.custom-menu-backdrop{position:fixed;inset:0;z-index:1000;background:rgba(20,35,60,.42);display:grid;place-items:center;padding:18px}
+.custom-menu-backdrop[hidden]{display:none}
+.custom-menu-modal{width:min(100%,470px);background:#fff;border-radius:16px;padding:23px;box-shadow:0 20px 60px rgba(15,30,55,.25)}
+.custom-menu-modal-head{display:flex;justify-content:space-between;gap:15px;margin-bottom:20px}
+.custom-menu-modal-head h2{margin:0;color:#203864;font-size:20px}.custom-menu-modal-head p{margin:5px 0 0;color:#7b8798;font-size:12px}
+.custom-menu-close{border:0;background:#f1f4f8;border-radius:8px;width:32px;height:32px;font-size:22px;cursor:pointer;color:#64748b}
+#customMenuForm{display:flex;flex-direction:column;gap:13px}#customMenuForm label{display:flex;flex-direction:column;gap:6px;color:#46556d;font-size:12px;font-weight:700}
+#customMenuForm input,#customMenuForm select{width:100%;box-sizing:border-box;height:40px;border:1px solid #d9e2ef;border-radius:8px;padding:0 11px;background:#fff;color:#26364f;font:13px 'Segoe UI',sans-serif}
+.custom-menu-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.custom-menu-hint{margin:0;color:#8794a8;font-size:11px;line-height:1.5}
+.custom-menu-form-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:5px}.custom-menu-cancel,.custom-menu-save{border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer}.custom-menu-cancel{background:#eef2f7;color:#536176}.custom-menu-save{background:#2f4f90;color:#fff}.custom-menu-message{font-size:12px;color:#b45309;min-height:16px}
+.sidebar-collapsed .add-custom-menu{justify-content:center;padding:0}.sidebar-collapsed .add-custom-menu .nav-label{display:none}
+@media(max-width:520px){.custom-menu-form-grid{grid-template-columns:1fr}.custom-menu-modal{padding:18px}}
+
+
+/* CUSTOM MENU EDIT / DELETE CONTROLS */
+.custom-menu-row{display:flex;align-items:center;gap:3px;min-width:0}
+.custom-menu-main{flex:1;min-width:0}
+.custom-menu-actions{display:flex;align-items:center;gap:2px;opacity:0;visibility:hidden;transition:opacity .15s ease;}
+.custom-menu-row:hover .custom-menu-actions,.custom-menu-row:focus-within .custom-menu-actions{opacity:1;visibility:visible}
+.custom-menu-action{flex:0 0 25px;width:25px;height:27px;border:0;border-radius:6px;background:#f1f5f9;color:#53647c;font-size:15px;line-height:1;cursor:pointer}
+.custom-menu-action:hover{background:#e5edfb;color:#2f4f90}
+.custom-menu-delete:hover{background:#fee2e2;color:#b91c1c}
+.sidebar-collapsed .custom-menu-actions{display:none}
+@media(hover:none){.custom-menu-actions{opacity:1;visibility:visible}}
+
+
+/* ========================================
+   LUQTECH WORKSPACE CONTENT PANEL
+======================================== */
+.workspace-page{max-width:1180px;margin:0 auto;color:#26364f}
+.workspace-loading{padding:50px 20px;text-align:center;color:#718096}
+.workspace-breadcrumb{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 22px;color:#8a97aa;font-size:12px}
+.workspace-breadcrumb-separator{color:#c0cad8}
+.workspace-crumb{border:0;background:transparent;padding:0;color:#64748b;font:inherit;cursor:pointer}
+.workspace-crumb:hover,.workspace-crumb[aria-current=page]{color:#2f4f90;font-weight:700}
+.workspace-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:30px}
+.workspace-eyebrow{color:#8292aa;font-size:10px;font-weight:800;letter-spacing:1.4px;margin-bottom:7px}
+.workspace-heading h1{margin:0;color:#203864;font-size:27px;font-weight:750}
+.workspace-heading p{margin:7px 0 0;color:#8794a8;font-size:13px}
+.workspace-toolbar{display:flex;gap:9px;flex-wrap:wrap}
+.workspace-btn{display:inline-flex;align-items:center;justify-content:center;min-height:39px;padding:0 15px;border:1px solid transparent;border-radius:9px;font:600 12px 'Segoe UI',sans-serif;cursor:pointer;transition:.18s}
+.workspace-btn-primary{background:#2f4f90;color:#fff}
+.workspace-btn-primary:hover{background:#203864}
+.workspace-btn-secondary{background:#fff;border-color:#dbe3ef;color:#405575}
+.workspace-btn-secondary:hover{background:#edf3ff;border-color:#b8c9e4;color:#2f4f90}
+.workspace-section{margin:0 0 30px}
+.workspace-section-title{display:flex;align-items:center;gap:10px;margin-bottom:13px}
+.workspace-section-title h2{margin:0;color:#34445d;font-size:15px;font-weight:750}
+.workspace-section-title>span{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:20px;background:#eaf0fc;color:#2f4f90;font-size:10px;font-weight:700}
+.workspace-folder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.workspace-folder-card{display:flex;align-items:center;gap:11px;min-height:65px;padding:12px 14px;border:1px solid #e3eaf3;border-radius:11px;background:#fff;text-align:left;cursor:pointer;transition:.18s}
+.workspace-folder-card:hover{border-color:#a9bddf;box-shadow:0 5px 15px rgba(32,56,100,.07);transform:translateY(-1px)}
+.workspace-folder-icon{font-size:22px}
+.workspace-folder-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#34445d;font-size:12px;font-weight:700}
+.workspace-folder-arrow{color:#8b9bb1;font-size:20px}
+.workspace-item-list{overflow:hidden;border:1px solid #e3eaf3;border-radius:12px;background:#fff}
+.workspace-item-row{display:flex;align-items:center;gap:12px;min-height:67px;padding:10px 14px;border-bottom:1px solid #edf1f6}
+.workspace-item-row:last-child{border-bottom:0}
+.workspace-item-icon{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;border-radius:10px;background:#fff1f0;font-size:19px}
+.workspace-item-icon.is-note{background:#eef3ff}
+.workspace-item-open{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
+.workspace-item-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#34445d;font-size:12px}
+.workspace-item-open small{color:#91a0b3;font-size:10px}
+.workspace-item-open:hover strong{color:#2f4f90}
+.workspace-icon-btn{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;border:0;border-radius:7px;background:transparent;color:#8a98aa;font-size:20px;cursor:pointer}
+.workspace-icon-btn:hover{background:#fff0f0;color:#b91c1c}
+.workspace-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:190px;padding:25px;border:1px dashed #d7e0ec;border-radius:12px;background:rgba(255,255,255,.65);text-align:center}
+.workspace-empty-icon{margin-bottom:10px;font-size:32px}
+.workspace-empty strong{color:#465873;font-size:13px}
+.workspace-empty p{margin:6px 0 0;color:#91a0b3;font-size:11px}
+.workspace-status{min-height:18px;margin-top:10px;color:#25804b;font-size:12px}
+.workspace-status.is-error{color:#b91c1c}
+.workspace-error{max-width:620px;margin:35px auto;padding:25px;border:1px solid #f1d1d1;border-radius:12px;background:#fff}
+.workspace-error h2{margin:0 0 8px;color:#9f3030;font-size:18px}
+.workspace-error p{color:#7d8795;font-size:13px}
+.workspace-note-backdrop{position:fixed;inset:0;z-index:1100;display:grid;place-items:center;padding:20px;background:rgba(20,35,60,.48)}
+.workspace-note-dialog{width:min(100%,680px);max-height:min(80vh,720px);overflow:auto;border-radius:15px;background:#fff;padding:22px;box-shadow:0 20px 60px rgba(15,30,55,.25)}
+.workspace-note-head{display:flex;align-items:center;justify-content:space-between;gap:15px;padding-bottom:12px;border-bottom:1px solid #edf1f6}
+.workspace-note-head h2{margin:0;color:#203864;font-size:18px}
+.workspace-note-content{margin:18px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#46556d;font:13px/1.7 'Segoe UI',sans-serif}
+.custom-menu-chevron-btn{display:grid;place-items:center;flex:0 0 25px;width:25px;height:30px;border:0;border-radius:6px;background:transparent;color:#8b9bb1;font-size:17px;cursor:pointer;transition:transform .18s,background .18s}
+.custom-menu-chevron-btn:hover{background:#f2f6fc;color:#2f4f90}
+.custom-menu-item.is-open>.custom-menu-row .custom-menu-chevron-btn{transform:rotate(90deg)}
+@media(max-width:760px){
+  .workspace-heading{align-items:flex-start;flex-direction:column}
+  .workspace-heading h1{font-size:23px}
+  .workspace-toolbar{width:100%}
+  .workspace-btn{flex:1}
+}
+
+
+
+/* ========================================
+   RESIZABLE SIDEBAR
+======================================== */
+.sidebar-resize-handle{
+  position:absolute;
+  top:0;
+  right:0;
+  z-index:35;
+  width:7px;
+  height:100%;
+  cursor:col-resize;
+  touch-action:none;
+  background:transparent;
+}
+.sidebar-resize-handle::after{
+  content:"";
+  position:absolute;
+  top:0;
+  bottom:0;
+  left:3px;
+  width:1px;
+  background:transparent;
+  transition:background .16s ease,width .16s ease,left .16s ease;
+}
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle.is-dragging::after{
+  left:2px;
+  width:3px;
+  background:#8da6d4;
+  border-radius:3px;
+}
+.sidebar-collapsed .sidebar-resize-handle{display:none}
+body.sidebar-is-resizing{
+  cursor:col-resize!important;
+  user-select:none!important;
+}
+body.sidebar-is-resizing *{
+  cursor:col-resize!important;
+  user-select:none!important;
+}
+@media(max-width:760px){
+  .sidebar-resize-handle{display:none}
+}
+
+
+/* ========================================
+   UNIFIED WORKSPACE FILE BROWSER
+======================================== */
+.workspace-browser-toolbar{display:flex;align-items:center;gap:14px;margin:0 0 14px;flex-wrap:wrap}
+.workspace-search-wrap{display:flex;align-items:center;gap:9px;flex:1 1 260px;min-width:180px;height:40px;padding:0 12px;border:1px solid #dfe6f0;border-radius:9px;background:#fff;color:#8a98aa}
+.workspace-search-wrap>span{font-size:22px;line-height:1}
+.workspace-search-wrap input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:#34445d;font:12px 'Segoe UI',sans-serif}
+.workspace-search-wrap input::placeholder{color:#9aa6b7}
+.workspace-sort-wrap{display:flex;align-items:center;gap:8px;color:#7c8ba0;font-size:11px;white-space:nowrap}
+.workspace-sort-wrap select{height:38px;max-width:170px;padding:0 10px;border:1px solid #dfe6f0;border-radius:8px;background:#fff;color:#405575;font:12px 'Segoe UI',sans-serif}
+.workspace-entry-count{color:#8794a8;font-size:11px;white-space:nowrap}
+.workspace-unified-section{margin-top:0}
+.workspace-entry-list{overflow:hidden;border:1px solid #e3eaf3;border-radius:12px;background:#fff}
+.workspace-entry-row{display:flex;align-items:center;gap:13px;min-height:66px;padding:9px 14px;border-bottom:1px solid #edf1f6;transition:background .15s ease}
+.workspace-entry-row:last-child{border-bottom:0}
+.workspace-entry-row:hover{background:#f8faff}
+.workspace-entry-icon{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;border-radius:10px;background:#fff1f0;font-size:19px}
+.workspace-entry-icon.is-folder{background:#fff8e7}
+.workspace-entry-icon.is-note{background:#eef3ff}
+.workspace-entry-open{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
+.workspace-entry-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#34445d;font-size:12px;font-weight:650}
+.workspace-entry-open small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#91a0b3;font-size:10px}
+.workspace-entry-open:hover strong{color:#2f4f90}
+.workspace-entry-meta{flex:0 0 auto;color:#91a0b3;font-size:10px;white-space:nowrap}
+.workspace-entry-chevron{flex:0 0 20px;color:#8b9bb1;font-size:21px;text-align:center}
+.workspace-filter-empty{min-height:150px}
+@media(max-width:600px){
+ .workspace-browser-toolbar{gap:9px}
+ .workspace-search-wrap{flex-basis:100%}
+ .workspace-sort-wrap{flex:1}
+ .workspace-entry-meta{display:none}
+ .workspace-entry-row{gap:9px;padding:9px 10px}
+}
+
+
+/* LUQTECH PDF INLINE VIEWER */
+.workspace-pdf-viewer{display:flex;flex-direction:column;gap:12px;max-width:1400px;height:calc(100vh - 185px);min-height:480px;margin:0 auto}
+.workspace-pdf-toolbar{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 10px;border:1px solid #e3eaf3;border-radius:12px;background:#fff}
+.workspace-pdf-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#34445d;font-size:13px;font-weight:700}
+.workspace-pdf-actions{display:flex;align-items:center;gap:8px}
+.workspace-btn-danger{background:#fff;border-color:#f1caca;color:#b42318}
+.workspace-btn-danger:hover{background:#fff1f0;border-color:#e6a6a2}
+.workspace-pdf-frame{display:block;flex:1;width:100%;min-height:0;border:1px solid #dce4ef;border-radius:12px;background:#e9edf3}
+@media(max-width:650px){.workspace-pdf-viewer{height:calc(100vh - 155px);min-height:420px}.workspace-pdf-toolbar{flex-wrap:wrap}.workspace-pdf-title{order:3;flex-basis:100%}.workspace-pdf-actions{margin-left:auto}.workspace-pdf-toolbar .workspace-btn{flex:0 0 auto}}
+
+
+/* WORKSPACE SECTION HEADING + THREE-DOT MENU */
+.custom-menu-heading-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;padding:0 5px;margin-top:5px}
+.custom-menu-heading-row .custom-menu-heading{padding:8px 5px 5px;flex:1;min-width:0}
+.custom-menu-more-wrap{position:relative;flex:0 0 auto}
+.custom-menu-more-btn{display:grid;place-items:center;width:29px;height:27px;border:0;border-radius:7px;background:transparent;color:#7b8ba3;font-size:22px;line-height:1;letter-spacing:1px;cursor:pointer}
+.custom-menu-more-btn:hover,.custom-menu-more-btn[aria-expanded="true"]{background:#edf3ff;color:#2f4f90}
+.custom-menu-dropdown{position:absolute;right:0;top:calc(100% + 5px);z-index:80;min-width:175px;padding:5px;border:1px solid #e2e9f2;border-radius:10px;background:#fff;box-shadow:0 10px 28px rgba(25,45,78,.16)}
+.custom-menu-dropdown[hidden]{display:none}
+.custom-menu-dropdown .add-custom-menu{min-height:36px;border:0;background:transparent;border-radius:7px;text-align:left;font-size:12px}
+.custom-menu-dropdown .add-custom-menu:hover{background:#edf3ff}
+.sidebar-collapsed .custom-menu-heading-row{justify-content:center;padding:0}
+.sidebar-collapsed .custom-menu-heading-row .custom-menu-heading{display:none}
+.sidebar-collapsed .custom-menu-more-btn{width:36px;height:34px;background:#f5f8fc}
+.sidebar-collapsed .custom-menu-dropdown{right:-3px}
+
+
+/* WORKSPACE menu sits directly below company/department details */
+.workspace-sidebar-section{display:flex;flex-direction:column;gap:4px;flex:0 0 auto;min-width:0}
+.workspace-sidebar-section #customNavItems{display:flex;flex-direction:column;gap:4px;min-width:0}
+
+
+/* CUSTOM MENU: LEFT CHEVRON + COMPACT THREE-DOT ACTIONS */
+.custom-menu-row{position:relative;display:flex;align-items:center;gap:2px;min-width:0}
+.custom-menu-main{flex:1 1 auto;min-width:0}
+.custom-menu-main .nav-label{min-width:0}
+.custom-menu-chevron-btn{
+  order:0;flex:0 0 22px;width:22px;height:30px;margin:0;padding:0;
+  border:0;border-radius:6px;background:transparent;color:#8b9bb1;
+  font-size:17px;cursor:pointer;transition:transform .18s ease,color .18s ease,background .18s ease;
+}
+.custom-menu-chevron-btn:hover{background:#edf3ff;color:#2f4f90}
+.custom-menu-item.is-open>.custom-menu-row .custom-menu-chevron-btn{transform:rotate(90deg)}
+.custom-menu-actions{position:relative;display:flex;align-items:center;flex:0 0 29px;opacity:0;visibility:hidden;transition:opacity .15s ease}
+.custom-menu-row:hover .custom-menu-actions,
+.custom-menu-row:focus-within .custom-menu-actions,
+.custom-menu-actions:has(.custom-menu-more-item-btn[aria-expanded="true"]){opacity:1;visibility:visible}
+.custom-menu-more-item-btn{
+  display:grid;place-items:center;width:28px;height:29px;padding:0;
+  border:0;border-radius:7px;background:transparent;color:#71829a;
+  font-size:21px;line-height:1;letter-spacing:1px;cursor:pointer;
+}
+.custom-menu-more-item-btn:hover,
+.custom-menu-more-item-btn[aria-expanded="true"]{background:#edf3ff;color:#2f4f90}
+.custom-menu-item-dropdown{
+  position:absolute;right:0;top:calc(100% + 3px);z-index:120;min-width:125px;padding:5px;
+  border:1px solid #e2e9f2;border-radius:9px;background:#fff;
+  box-shadow:0 9px 24px rgba(25,45,78,.16);
+}
+.custom-menu-item-dropdown[hidden]{display:none}
+.custom-menu-item-option{
+  display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:0 10px;
+  border:0;border-radius:6px;background:transparent;color:#465873;text-align:left;
+  font:500 12px 'Segoe UI',sans-serif;cursor:pointer;
+}
+.custom-menu-item-option:hover{background:#edf3ff;color:#2f4f90}
+.custom-menu-item-option.is-delete:hover{background:#fff0f0;color:#b42318}
+.sidebar-collapsed .custom-menu-chevron-btn,
+.sidebar-collapsed .custom-menu-actions{display:none}
+@media(hover:none){.custom-menu-actions{opacity:1;visibility:visible}}
+
+
+/* FINAL FIX: restore user-resizable sidebar width and visible drag handle */
+.left-panel{
+  width:var(--sidebar-width,260px) !important;
+  flex:0 0 var(--sidebar-width,260px) !important;
+  min-width:var(--sidebar-width,260px) !important;
+  max-width:var(--sidebar-width,260px) !important;
+}
+
+/* The handle was hidden by a later legacy rule; explicitly re-enable it. */
+.left-panel .sidebar-resize-handle{
+  display:block !important;
+  position:absolute;
+  top:0;
+  right:-7px;
+  bottom:0;
+  width:12px;
+  height:auto;
+  z-index:60;
+  cursor:col-resize;
+  touch-action:none;
+  background:transparent;
+}
+
+/* Keep the visible grab line on the outside edge of the sidebar. */
+.left-panel .sidebar-resize-handle::after{
+  left:7px;
+  width:2px;
+}
+.left-panel .sidebar-resize-handle:hover::after,
+.left-panel .sidebar-resize-handle.is-dragging::after{
+  left:6px;
+  width:3px;
+}
+
+/* Preserve the compact collapsed-sidebar behaviour. */
+.sidebar-collapsed .left-panel{
+  width:72px !important;
+  flex-basis:72px !important;
+  min-width:72px !important;
+  max-width:72px !important;
+}
+.sidebar-collapsed .left-panel .sidebar-resize-handle{
+  display:none !important;
+}
+
+
+/* SIDEBAR SCROLLBAR ON LEFT, RESIZE HANDLE ON RIGHT */
+.left-panel{
+  direction:rtl;
+  overflow-y:auto !important;
+  overflow-x:hidden !important;
+}
+
+/* Restore normal reading/layout direction for sidebar content. */
+.left-panel > *{
+  direction:ltr;
+}
+
+/* Keep the resize handle anchored to the outer right edge. */
+.left-panel .sidebar-resize-handle{
+  right:-7px !important;
+  left:auto !important;
+}
+
+/* Ensure the scrollbar remains visually separate from the resize handle. */
+.left-panel::-webkit-scrollbar{
+  width:8px;
+}
+.left-panel::-webkit-scrollbar-track{
+  background:#f4f7fb;
+}
+.left-panel::-webkit-scrollbar-thumb{
+  background:#c4cedc;
+  border:2px solid #f4f7fb;
+  border-radius:8px;
+}
+.left-panel::-webkit-scrollbar-thumb:hover{
+  background:#91a2ba;
+}
+
+
+
+/* =========================================================
+   LUQTECH DRAG & DROP — DROP TARGET BORDER VISIBILITY FIX
+   Keep the dashed drop indicator above row/button backgrounds.
+   ========================================================= */
+
+/* Do not rely on outline: child elements can visually cover it. */
+.workspace-entry-row.is-drop-target,
+.custom-menu-item.is-drop-target > .custom-menu-row {
+  position: relative !important;
+  isolation: isolate;
+  outline: none !important;
+  background: #eaf1ff !important;
+  border-radius: 9px;
+}
+
+/* Paint the dashed border as the top visual layer. */
+.workspace-entry-row.is-drop-target::after,
+.custom-menu-item.is-drop-target > .custom-menu-row::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 9999;
+  display: block;
+  border: 2px dashed #31558f;
+  border-radius: 9px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* Keep sidebar row contents visible while the border sits above them. */
+.custom-menu-item.is-drop-target > .custom-menu-row > *,
+.workspace-entry-row.is-drop-target > * {
+  position: relative;
+}
+
+/* The folder button itself must not paint an opaque white layer. */
+.custom-menu-item.is-drop-target > .custom-menu-row .custom-menu-main,
+.custom-menu-item.is-drop-target > .custom-menu-row .custom-menu-chevron-btn,
+.custom-menu-item.is-drop-target > .custom-menu-row .custom-menu-actions {
+  background-color: transparent !important;
+}
+
+/* Avoid clipping the overlay on nested folder rows. */
+#customNavItems,
+#customNavItems .custom-menu-item,
+#customNavItems .custom-menu-row,
+#customNavItems .custom-menu-children {
+  overflow: visible;
+}
