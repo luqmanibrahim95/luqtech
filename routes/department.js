@@ -4,7 +4,7 @@ const pool = require('../db/db');
 
 // GET: Dapatkan senarai jabatan (warna sekali)
 router.get('/', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   if (!user || !user.company_id) {
     return res.status(401).json({ message: 'Unauthorized' });
   }
@@ -26,7 +26,7 @@ router.get('/', async (req, res) => {
 
 // POST: Tambah jabatan baru dengan warna
 router.post('/', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   const { name, color_top, color_bottom } = req.body;
 
   if (!user || !user.is_admin || !user.company_id) {
@@ -57,7 +57,7 @@ router.post('/', async (req, res) => {
 
 // PUT: Kemaskini jabatan
 router.put('/:id', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   const { name, color_top, color_bottom } = req.body;
 
   if (!user || !user.is_admin || !user.company_id) {
@@ -80,7 +80,7 @@ router.put('/:id', async (req, res) => {
 
 // Hapus jabatan
 router.delete('/:id', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   const deptId = req.params.id;
 
   if (!user || !user.is_admin || !user.company_id) {
