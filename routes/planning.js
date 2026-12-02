@@ -4,7 +4,7 @@ const pool = require('../db/db');
 
 // Ambil semua task syarikat
 router.get('/planning-tasks', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   if (!user || !user.company_id) {
     return res.json({ success: false, message: 'Syarikat tidak dikenalpasti.' });
   }
@@ -27,7 +27,7 @@ router.get('/planning-tasks', async (req, res) => {
 
 // Tambah task baru
 router.post('/planning-tasks', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   const { title, start, end, color, project_id } = req.body;
 
   if (!user || !user.company_id || !title || !start || !end) {
