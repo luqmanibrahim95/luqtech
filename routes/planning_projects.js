@@ -4,7 +4,7 @@ const pool = require('../db/db');
 
 // ✅ GET /api/planning-projects — Ambil semua projek untuk syarikat user
 router.get('/', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   if (!user || !user.company_id) {
     return res.status(401).json({ success: false, message: 'User not in a company' });
   }
@@ -23,7 +23,7 @@ router.get('/', async (req, res) => {
 
 // ✅ POST /api/planning-projects — Tambah projek baru
 router.post('/', async (req, res) => {
-  const user = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const user = req.user;
   const { project_name } = req.body;
 
   if (!user || !user.company_id) {
