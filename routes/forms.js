@@ -7,9 +7,7 @@ const pool = require('../db/db');
 // ===============================
 router.post('/create', async (req, res) => {
 
-    const user = req.cookies.user
-        ? JSON.parse(req.cookies.user)
-        : null;
+    const user = req.user;
 
     const {
         form_code,
@@ -87,9 +85,7 @@ router.post('/create', async (req, res) => {
 // ===============================
 router.get('/list', async (req, res) => {
 
-    const user = req.cookies.user
-        ? JSON.parse(req.cookies.user)
-        : null;
+    const user = req.user;
 
     if (!user || !user.company_id) {
 
@@ -235,9 +231,7 @@ router.post('/field/create', async (req, res) => {
 // ===============================
 router.post('/submit', async (req, res) => {
 
-    const user = req.cookies.user
-        ? JSON.parse(req.cookies.user)
-        : null;
+    const user = req.user;
 
     const {
         form_id,

@@ -5,7 +5,7 @@ const pool = require('../db/db');
 // ✅ Simpan atau update maklumat carta organisasi
 router.post('/save-org-info', async (req, res) => {
   let { user_id, position, department_id, parent_user_id } = req.body;
-  const currentUser = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const currentUser = req.user;
 
   if (!currentUser || !currentUser.company_id) {
     return res.status(403).json({ success: false, message: "Tidak dibenarkan." });
@@ -50,7 +50,7 @@ router.post('/save-org-info', async (req, res) => {
 
 // ✅ Ambil carta organisasi syarikat
 router.get('/get', async (req, res) => {
-  const currentUser = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const currentUser = req.user;
 
   if (!currentUser || !currentUser.company_id) {
     return res.status(403).json({ success: false, message: "Tidak dibenarkan." });
@@ -74,7 +74,7 @@ router.get('/get', async (req, res) => {
 
 // ✅ Ambil senarai ahli syarikat + info carta + nama jabatan
 router.get('/company-members', async (req, res) => {
-  const currentUser = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const currentUser = req.user;
 
   if (!currentUser || !currentUser.company_id) {
     return res.json({ success: false, message: "Tidak dibenarkan." });
@@ -122,7 +122,7 @@ router.get('/company-members', async (req, res) => {
 // ✅ Padam dari carta organisasi (fallback jika perlu)
 router.post('/delete', async (req, res) => {
   const { user_id } = req.body;
-  const currentUser = req.cookies.user ? JSON.parse(req.cookies.user) : null;
+  const currentUser = req.user;
 
   if (!currentUser || !currentUser.company_id) {
     return res.status(403).json({ success: false, message: "Tidak dibenarkan." });
