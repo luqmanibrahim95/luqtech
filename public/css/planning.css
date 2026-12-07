@@ -1,0 +1,427 @@
+/* LUQTECH Master Planning — scoped styles; brand tokens inherit from system.css */
+.planning-page{color:var(--text,#1f2937);width:100%;max-width:1600px;margin:0 auto;padding:4px 2px 28px;box-sizing:border-box}
+.planning-page *{box-sizing:border-box}
+.planning-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:2px 0 22px}
+.planning-eyebrow{font-size:10px;font-weight:800;letter-spacing:1.35px;color:var(--text-light,#6b7280)}
+.planning-heading h1{font-size:25px;line-height:1.2;margin:5px 0;color:var(--primary-dark,#203864);font-weight:750}
+.planning-heading p,.planning-panel-head p{margin:0;color:var(--text-light,#6b7280);font-size:13px}
+.planning-heading-actions,.planning-filters,.planning-gantt-nav{display:flex;align-items:center;gap:9px}
+.planning-btn{border:1px solid var(--border,#d9e2ef);border-radius:8px;padding:9px 14px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:.15s ease}
+.planning-btn-primary{background:var(--primary,#2f4f90);border-color:var(--primary,#2f4f90);color:#fff}.planning-btn-primary:hover{background:var(--primary-dark,#203864)}
+.planning-btn-secondary{background:var(--card,#fff);color:var(--text,#1f2937)}.planning-btn-secondary:hover{border-color:var(--primary,#2f4f90);color:var(--primary,#2f4f90)}
+.planning-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.planning-kpi{display:flex;align-items:center;gap:12px;padding:15px 16px;background:var(--card,#fff);border:1px solid var(--border,#d9e2ef);border-radius:var(--radius,12px);box-shadow:0 2px 7px rgba(31,55,90,.035)}
+.planning-kpi-icon{width:37px;height:37px;display:grid;place-items:center;border-radius:10px;background:#edf2fb;color:var(--primary,#2f4f90);font-size:19px;font-weight:700}
+.planning-kpi strong{display:block;font-size:22px;line-height:1.1;color:var(--primary-dark,#203864)}.planning-kpi span:last-child{display:block;margin-top:4px;color:var(--text-light,#6b7280);font-size:11px}
+.planning-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.planning-view-switch{display:flex;gap:4px;padding:4px;background:#eaf0f8;border-radius:9px}.planning-view-switch button{border:0;background:transparent;color:#5c6b80;padding:8px 12px;border-radius:7px;font-size:12px;font-weight:650;cursor:pointer}.planning-view-switch button.is-active{background:#fff;color:var(--primary-dark,#203864);box-shadow:0 1px 4px rgba(20,40,70,.12)}
+.planning-filters select,.planning-filters input{height:36px;border:1px solid var(--border,#d9e2ef);border-radius:8px;padding:0 11px;background:#fff;color:var(--text,#1f2937);font-family:inherit;font-size:13px;min-width:155px}.planning-filters input{min-width:190px}
+.planning-panel{background:var(--card,#fff);border:1px solid var(--border,#d9e2ef);border-radius:var(--radius,12px);overflow:hidden;box-shadow:0 2px 8px rgba(31,55,90,.035)}
+.planning-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;border-bottom:1px solid var(--border,#d9e2ef)}.planning-panel-head h2{font-size:15px;margin:0 0 4px;color:var(--primary-dark,#203864)}
+.planning-gantt-nav button{border:1px solid var(--border,#d9e2ef);background:#fff;border-radius:6px;padding:5px 10px;color:var(--primary-dark,#203864);cursor:pointer}.planning-gantt-nav strong{font-size:12px;min-width:115px;text-align:center}
+.planning-gantt-scroll{overflow:auto;max-width:100%}.planning-gantt-layout{display:flex;min-width:max-content;position:relative}.planning-gantt-left{width:265px;flex:0 0 265px;border-right:1px solid var(--border,#d9e2ef);position:sticky;left:0;z-index:3;background:#fff}.planning-gantt-corner{height:48px;display:flex;align-items:center;padding:0 13px;background:#f7f9fc;border-bottom:1px solid var(--border,#d9e2ef);font-size:10px;font-weight:800;letter-spacing:.6px;color:#64748b}
+.planning-gantt-left-group{height:34px;padding:9px 12px;background:#f4f7fb;border-bottom:1px solid #e5ebf3;font-size:11px;font-weight:750;color:var(--primary-dark,#203864);white-space:nowrap}.planning-gantt-left-group small{float:right;color:#8290a3;font-weight:600}.planning-gantt-left-task{height:42px;padding:12px 12px 8px 25px;border-bottom:1px solid #edf1f6;font-size:11px;color:#40516a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.planning-gantt-left-task:hover{background:#f0f5fc;color:var(--primary,#2f4f90)}
+.planning-gantt-right{position:relative}.planning-gantt-days{height:48px;display:flex;background:#f7f9fc;border-bottom:1px solid var(--border,#d9e2ef)}.planning-gantt-day{height:48px;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;border-right:1px solid #edf1f6;font-size:10px;color:#46566d}.planning-gantt-day small{font-size:9px;color:#9aa5b5;margin-top:2px}.planning-gantt-day.is-weekend{background:#f0f3f8}
+.planning-gantt-group{height:34px;position:relative;background:#f4f7fb;border-bottom:1px solid #e5ebf3}.planning-gantt-group-label{display:none}.planning-gantt-track{height:42px;position:relative;border-bottom:1px solid #edf1f6;background-image:linear-gradient(to right,#edf1f6 1px,transparent 1px);background-size:34px 100%}.planning-gantt-group .planning-gantt-track{height:34px;background-color:#f4f7fb}.planning-gantt-row{height:42px;position:relative}.planning-gantt-bar{position:absolute;top:10px;height:22px;border-radius:5px;background:var(--task-colour,var(--primary,#2f4f90));color:#fff;display:flex;align-items:center;padding:0 7px;overflow:hidden;white-space:nowrap;box-shadow:0 1px 2px rgba(25,45,75,.16);cursor:pointer;font-size:10px;font-weight:600;min-width:0}.planning-gantt-bar:hover{filter:brightness(1.08)}.planning-gantt-bar span{overflow:hidden;text-overflow:ellipsis}
+.planning-gantt-today{position:absolute;top:0;bottom:0;width:2px;background:#d94848;z-index:2;pointer-events:none}.planning-gantt-today span{position:absolute;top:3px;left:4px;padding:2px 5px;border-radius:3px;background:#d94848;color:#fff;font-size:9px;white-space:nowrap}
+.planning-table-wrap{overflow:auto}.planning-table{width:100%;border-collapse:collapse;font-size:12px}.planning-table th{text-align:left;background:#f7f9fc;color:#68778c;font-size:10px;letter-spacing:.35px;text-transform:uppercase;padding:11px 13px;white-space:nowrap}.planning-table td{padding:12px 13px;border-top:1px solid #edf1f6;white-space:nowrap;color:#536176}.planning-table td strong{color:#263b59}.planning-task-row{cursor:pointer}.planning-task-row:hover{background:#f7faff}.planning-colour-chip{display:inline-block;width:23px;height:8px;border-radius:5px;background:var(--task-colour)}
+.planning-calendar-panel{padding:14px}.planning-calendar-panel .fc{font-size:12px}.planning-calendar-panel .fc .fc-button-primary{background:var(--primary,#2f4f90);border-color:var(--primary,#2f4f90)}.planning-calendar-panel .fc .fc-button-primary:hover{background:var(--primary-dark,#203864)}
+.planning-legend{display:flex;gap:18px;flex-wrap:wrap;padding:12px 3px;color:var(--text-light,#6b7280);font-size:10px}.planning-legend span{display:flex;align-items:center;gap:6px}.planning-dot{width:8px;height:8px;border-radius:50%;display:inline-block}.planning-dot-blue{background:#2f4f90}.planning-dot-green{background:#16a34a}.planning-dot-gold{background:#d99b32}
+.planning-loading,.planning-empty,.planning-error{padding:34px 18px;text-align:center;color:var(--text-light,#6b7280);font-size:13px}.planning-error{color:var(--danger,#dc2626)}.planning-error button{margin-left:8px;border:0;border-radius:6px;background:var(--primary,#2f4f90);color:white;padding:7px 10px;cursor:pointer}
+.planning-modal[hidden]{display:none}.planning-modal{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:18px}.planning-modal-backdrop{position:absolute;inset:0;background:rgba(15,27,45,.48)}.planning-modal-card{position:relative;width:min(510px,100%);max-height:90vh;overflow:auto;background:#fff;border-radius:14px;padding:22px;box-shadow:0 18px 60px rgba(10,25,50,.24)}.planning-modal-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:18px}.planning-modal-head h2{margin:4px 0 0;font-size:19px;color:var(--primary-dark,#203864)}.planning-icon-btn{border:0;background:#f0f3f8;border-radius:7px;width:30px;height:30px;font-size:21px;cursor:pointer;color:#526176}.planning-field{display:flex;flex-direction:column;gap:6px;font-size:11px;font-weight:700;color:#59687c;margin-bottom:13px}.planning-field input,.planning-field select{width:100%;height:38px;border:1px solid var(--border,#d9e2ef);border-radius:7px;padding:0 10px;background:#fff;color:#25364e;font:13px inherit}.planning-field input[type=color]{padding:4px}.planning-field-wide{width:100%}.planning-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.planning-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}.planning-form-message{font-size:11px;color:var(--danger,#dc2626);min-height:14px}.planning-page .fc .fc-toolbar-title{font-size:17px;color:var(--primary-dark,#203864)}
+@media(max-width:900px){.planning-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.planning-heading{align-items:flex-start}.planning-gantt-left{width:210px;flex-basis:210px}}
+@media(max-width:600px){.planning-heading{flex-direction:column}.planning-heading h1{font-size:22px}.planning-heading-actions{width:100%}.planning-kpis{gap:8px}.planning-kpi{padding:11px}.planning-kpi strong{font-size:19px}.planning-toolbar{align-items:stretch}.planning-view-switch{overflow:auto}.planning-filters{width:100%}.planning-filters select,.planning-filters input{min-width:0;flex:1;width:50%}.planning-gantt-left{width:165px;flex-basis:165px}.planning-gantt-nav{gap:5px}.planning-gantt-nav strong{min-width:90px}.planning-form-grid{grid-template-columns:1fr}}
+
+/* Gantt split-view: task names belong only in the sticky left column. */
+.planning-gantt-task-label{display:none!important}
+.planning-gantt-row>.planning-gantt-track{position:absolute;inset:0 auto 0 0;height:42px}
+.planning-gantt-bar{z-index:1}
+
+/* Project management controls */
+.planning-btn-danger{background:#fff;border-color:#e8c5c5;color:#a33434}.planning-btn-danger:hover:not(:disabled){background:#fff5f5;border-color:#c65b5b}.planning-btn-danger:disabled{opacity:.42;cursor:not-allowed}
+.planning-projects-modal-card{max-width:680px}
+.planning-project-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;padding:16px 0 13px;border-bottom:1px solid var(--border,#d9e2ef)}
+.planning-project-form .planning-field{margin:0}
+.planning-project-form-actions{display:flex;gap:7px;align-items:center}
+.planning-project-form .planning-form-message{grid-column:1/-1;margin:0;min-height:0}
+.planning-project-list-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:17px 0 9px}
+.planning-project-list-head h3{margin:0;font-size:13px;color:var(--primary-dark,#203864)}
+.planning-project-list-head span,.planning-project-item-info span{font-size:11px;color:var(--text-light,#6b7280)}
+.planning-project-list{display:flex;flex-direction:column;max-height:330px;overflow:auto}
+.planning-project-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 2px;border-bottom:1px solid var(--border,#e5eaf1)}
+.planning-project-item-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.planning-project-item-info strong{font-size:13px;color:var(--text,#1f2937);overflow-wrap:anywhere}
+.planning-project-item-actions{display:flex;gap:7px;flex-shrink:0}
+.planning-project-item-actions .planning-btn{padding:6px 10px;font-size:11px}
+.planning-project-note{margin:13px 0 0;padding:10px 12px;background:#f7f9fc;border-radius:7px;color:var(--text-light,#64748b);font-size:11px;line-height:1.5}
+@media(max-width:620px){.planning-project-form{grid-template-columns:1fr}.planning-project-form-actions{justify-content:flex-end}.planning-project-item{align-items:flex-start}.planning-project-item-actions{gap:5px}.planning-project-item-actions .planning-btn{padding:6px 8px}}
+
+/* Continuous Gantt timeline: long canvas with month bands and pixel-level panning */
+.planning-gantt-scroll{overflow-x:auto;overflow-y:hidden;max-width:100%;cursor:grab;scrollbar-gutter:stable;overscroll-behavior-x:contain}
+.planning-gantt-scroll:active{cursor:grabbing}
+.planning-gantt-layout{align-items:stretch}
+.planning-gantt-left{user-select:none}
+.planning-gantt-corner{height:72px}
+.planning-gantt-right{position:relative;flex:0 0 auto;user-select:none}
+.planning-gantt-months{height:24px;position:relative;display:flex;background:#eaf0f8;border-bottom:1px solid #d9e2ef}
+.planning-gantt-month{position:absolute;top:0;height:24px;display:flex;align-items:center;padding-left:9px;border-right:1px solid #cbd6e5;color:#30496f;font-size:10px;font-weight:750;white-space:nowrap;overflow:hidden}
+.planning-gantt-days{height:48px;display:flex}
+.planning-gantt-day{height:48px}
+.planning-gantt-body{position:relative}
+.planning-gantt-scroll .planning-gantt-bar{user-select:none;-webkit-user-drag:none}
+
+/* Gantt task-bar visibility/layout repair */
+.planning-gantt-row{display:block!important;position:relative!important;height:42px!important;min-height:42px!important;overflow:visible!important}
+.planning-gantt-row>.planning-gantt-track{position:relative!important;inset:auto!important;display:block!important;height:42px!important;min-height:42px!important;overflow:visible!important}
+.planning-gantt-row .planning-gantt-bar{position:absolute!important;top:10px!important;height:22px!important;z-index:5!important;display:block!important;visibility:visible!important;opacity:1!important;min-width:8px!important}
+
+
+
+/* Sticky task-name pane: keep timeline bars behind the left column while panning. */
+.planning-gantt-scroll{
+  position:relative!important;
+  isolation:isolate!important;
+  overflow-x:auto!important;
+  overflow-y:hidden!important;
+}
+.planning-gantt-layout{
+  position:relative!important;
+  isolation:isolate!important;
+}
+.planning-gantt-left{
+  position:sticky!important;
+  left:0!important;
+  z-index:30!important;
+  flex:0 0 265px;
+  background:#fff!important;
+  box-shadow:2px 0 5px rgba(31,55,90,.06)!important;
+  isolation:isolate!important;
+}
+.planning-gantt-corner,
+.planning-gantt-left-group,
+.planning-gantt-left-task{
+  position:relative!important;
+  z-index:1!important;
+  background:#fff;
+}
+.planning-gantt-corner,
+.planning-gantt-left-group{
+  background:#f7f9fc!important;
+}
+.planning-gantt-left-group{
+  background:#f4f7fb!important;
+}
+.planning-gantt-right{
+  position:relative!important;
+  z-index:1!important;
+  flex:0 0 auto!important;
+}
+.planning-gantt-right .planning-gantt-bar,
+.planning-gantt-right .planning-gantt-today{
+  z-index:2!important;
+}
+/* Prevent visual bleed from timeline content across the sticky divider. */
+.planning-gantt-left{
+  clip-path:inset(0 -1px 0 0);
+}
+
+@media(max-width:900px){
+  .planning-gantt-left{width:210px!important;flex-basis:210px!important}
+}
+@media(max-width:600px){
+  .planning-gantt-left{width:165px!important;flex-basis:165px!important}
+}
+
+
+/* Task dependency editor and Gantt connector layer */
+.planning-dependency-editor{margin:14px 0;padding:13px;border:1px solid #dce5f0;border-radius:9px;background:#f8fafd}
+.planning-dependency-heading{display:flex;flex-direction:column;gap:3px;margin-bottom:12px}
+.planning-dependency-heading strong{font-size:12px;color:#263b59}
+.planning-dependency-heading span,.planning-dependency-note{font-size:10px;color:#718096;line-height:1.45}
+.planning-dependency-editor .planning-field{margin-bottom:8px}
+.planning-dependency-list{display:flex;flex-direction:column;gap:6px;margin-top:7px}
+.planning-dependency-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 9px;border:1px solid #e2e8f0;border-radius:7px;background:#fff}
+.planning-dependency-item span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.planning-dependency-item strong{font-size:11px;color:#334155;overflow:hidden;text-overflow:ellipsis}
+.planning-dependency-item small{font-size:10px;color:#64748b}
+.planning-dependency-remove{border:0;background:#fff1f2;color:#be123c;border-radius:6px;width:25px;height:25px;font-size:17px;cursor:pointer;flex-shrink:0}
+.planning-dependency-empty{font-size:10px;color:#94a3b8;padding:5px 2px}
+.planning-dependency-note{margin:9px 0 0}
+.planning-gantt-body{position:relative}
+.planning-dependency-svg{position:absolute;left:0;top:0;z-index:4;overflow:visible;pointer-events:none}
+.planning-gantt-bar{z-index:5}
+.planning-gantt-today{z-index:6}
+
+
+/* Drag-to-link task dependencies */
+.planning-gantt-bar{
+  overflow:visible!important;
+}
+.planning-link-handle{
+  position:absolute;
+  right:-5px;
+  top:50%;
+  width:11px;
+  height:11px;
+  transform:translateY(-50%) scale(.85);
+  border:2px solid #fff;
+  border-radius:50%;
+  background:#0f766e;
+  box-shadow:0 0 0 1px rgba(15,118,110,.35),0 1px 3px rgba(15,23,42,.25);
+  cursor:crosshair;
+  z-index:8;
+  opacity:0!important;
+  visibility:hidden!important;
+  pointer-events:none!important;
+  transition:opacity .12s ease,transform .12s ease,visibility .12s ease;
+  touch-action:none;
+}
+.planning-gantt-bar:hover .planning-link-handle,
+.planning-gantt-bar:focus-within .planning-link-handle,
+.planning-gantt-bar.is-link-source .planning-link-handle{
+  opacity:1!important;
+  visibility:visible!important;
+  pointer-events:auto!important;
+  transform:translateY(-50%) scale(1.2);
+  background:#0d9488;
+}
+.planning-gantt-body.is-link-dragging,
+.planning-gantt-body.is-link-dragging *{
+  cursor:crosshair!important;
+}
+.planning-link-preview{
+  position:absolute;
+  inset:0 auto auto 0;
+  z-index:9;
+  overflow:visible;
+  pointer-events:none;
+}
+
+
+/* Master Gantt task description drag-to-reorder */
+.planning-gantt-left-task[draggable="true"]{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  padding-top:0;
+  padding-bottom:0;
+  cursor:grab;
+  user-select:none;
+}
+.planning-gantt-left-task[draggable="true"]:active{cursor:grabbing}
+.planning-reorder-grip{
+  flex:0 0 12px;
+  color:#a3afbf;
+  font-size:15px;
+  line-height:1;
+  opacity:.55;
+  cursor:grab;
+}
+.planning-gantt-left-task[draggable="true"]:hover .planning-reorder-grip{opacity:1;color:#64748b}
+.planning-task-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.planning-gantt-left-task.is-reorder-source{opacity:.42;background:#eaf1fb}
+.planning-gantt-left-task.is-reorder-target{
+  background:#eaf3ff!important;
+  box-shadow:inset 0 2px 0 #3b82f6;
+}
+.planning-gantt-left-task.is-saving-order{opacity:.65;pointer-events:none}
+
+
+/* WBS hierarchy: indentation, summary rows and expand/collapse controls */
+.planning-wbs-indent{display:inline-block;flex:0 0 calc(var(--wbs-depth,0) * 16px);width:calc(var(--wbs-depth,0) * 16px)}
+.planning-wbs-toggle{display:inline-grid;place-items:center;flex:0 0 18px;width:18px;height:20px;padding:0;border:0;background:transparent;color:#64748b;font-size:10px;cursor:pointer;border-radius:4px}
+.planning-wbs-toggle:hover{background:#eaf0f8;color:#203864}
+.planning-wbs-toggle-placeholder{display:inline-block;flex:0 0 18px;width:18px}
+.planning-gantt-left-task.is-wbs-summary{font-weight:750;color:#263b59;background:#f8fafd}
+.planning-gantt-left-task.is-wbs-summary .planning-task-label{font-weight:750;color:#263b59}
+.planning-gantt-row .planning-gantt-bar.planning-gantt-summary-bar{height:8px!important;top:17px!important;border-radius:2px!important;background:#334155!important;box-shadow:none!important}
+.planning-gantt-summary-bar::before,.planning-gantt-summary-bar::after{content:"";position:absolute;top:0;width:2px;height:8px;background:#334155}
+.planning-gantt-summary-bar::before{left:0}.planning-gantt-summary-bar::after{right:0}
+.planning-task-row.is-wbs-summary{background:#f8fafd}
+.planning-task-row.is-wbs-summary strong{font-weight:800}
+.planning-wbs-summary-tag{display:inline-block;margin-left:7px;padding:2px 5px;border-radius:4px;background:#edf2f8;color:#64748b;font-size:9px;font-weight:700}
+
+
+/* Summary Task editor: dates are derived from child tasks */
+.planning-wbs-summary-notice{display:flex;flex-direction:column;gap:4px;margin:10px 0 14px;padding:11px 12px;border:1px solid #dce5f0;border-radius:8px;background:#f5f8fc}
+.planning-wbs-summary-notice strong{font-size:12px;color:#263b59}
+.planning-wbs-summary-notice span{font-size:11px;line-height:1.5;color:#64748b}
+
+
+/* WBS outline editing: multi-select toolbar and right-click context menu */
+.planning-wbs-toolbar{display:flex;align-items:center;gap:6px;padding:4px 7px;border:1px solid #dce5f0;border-radius:9px;background:#fff}
+.planning-wbs-toolbar[hidden]{display:none!important}
+.planning-wbs-toolbar>span{font-size:11px;font-weight:700;color:#526176;padding:0 5px;white-space:nowrap}
+.planning-wbs-toolbar .planning-btn{padding:7px 10px;font-size:11px}
+.planning-btn-quiet{border-color:transparent;background:transparent;color:#64748b}
+.planning-btn-quiet:hover{background:#f1f5f9;color:#334155}
+.planning-wbs-context-menu{position:fixed;z-index:10020;min-width:190px;padding:5px;background:#fff;border:1px solid #dce3ed;border-radius:9px;box-shadow:0 10px 28px rgba(15,35,65,.18)}
+.planning-wbs-context-menu[hidden]{display:none!important}
+.planning-wbs-context-menu button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:6px;background:transparent;color:#334155;text-align:left;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.planning-wbs-context-menu button:hover{background:#edf3fb;color:#203864}
+.planning-wbs-context-menu button span{flex:1}
+.planning-wbs-context-divider{height:1px;margin:4px 3px;background:#e8edf4}
+.planning-gantt-left-task.is-wbs-selected,.planning-task-row.is-wbs-selected{background:#e8f1ff!important;box-shadow:inset 3px 0 0 #3566a8}
+.planning-gantt-left-task.is-wbs-selected .planning-task-label,.planning-task-row.is-wbs-selected strong{color:#1e4d88!important}
+@media(max-width:900px){.planning-wbs-toolbar{width:100%;flex-wrap:wrap}.planning-wbs-toolbar>span{flex:1}}
+
+/* Summary Task fields stay visible and readable while disabled. */
+.planning-field input:disabled,.planning-field select:disabled{background:#eef2f7!important;color:#7b8798!important;border-color:#d6dee9!important;cursor:not-allowed!important;opacity:1!important;box-shadow:none!important}
+.planning-field input:disabled:hover,.planning-field select:disabled:hover,.planning-field input:disabled:focus,.planning-field select:disabled:focus{background:#eef2f7!important;border-color:#d6dee9!important;outline:none!important}
+.planning-field input:disabled::-webkit-calendar-picker-indicator{opacity:.45;cursor:not-allowed}
+
+/* WBS selection hint and reliable selected-row feedback */
+.planning-wbs-selection-hint{font-size:10px;color:#718096;white-space:nowrap}
+.planning-gantt-left-task.is-wbs-selected{background:#e7f0ff!important;box-shadow:inset 3px 0 0 #315b9b}
+.planning-task-row.is-wbs-selected{background:#e7f0ff!important}
+
+/* Task form actions: keep destructive action separated from Save. */
+.planning-form-actions{align-items:center;flex-wrap:wrap}
+.planning-form-actions-spacer{flex:1 1 auto}
+.planning-form-actions #planningDeleteTask{margin-right:auto}
+@media(max-width:520px){.planning-form-actions-spacer{display:none}.planning-form-actions{justify-content:space-between}.planning-form-actions #planningDeleteTask{order:0}.planning-form-actions [data-close-modal]{order:1}.planning-form-actions button[type="submit"]{order:2}}
+
+
+/* Custom delete confirmation and dependency warning modal */
+.planning-confirm-overlay{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.48);backdrop-filter:blur(2px)}
+.planning-confirm-card{width:min(100%,460px);max-height:min(85vh,680px);overflow:auto;padding:22px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;box-shadow:0 24px 70px rgba(15,23,42,.28);color:#263449}
+.planning-confirm-head{display:flex;align-items:flex-start;gap:13px;margin-bottom:18px}
+.planning-confirm-icon{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border-radius:50%;background:#fef2f2;color:#b42318;font-size:20px;font-weight:800}
+.planning-confirm-icon.is-warning{background:#fff7e6;color:#b7791f}
+.planning-confirm-head h3{margin:1px 0 5px;font-size:17px;font-weight:800;color:#203864}
+.planning-confirm-head p{margin:0;color:#64748b;font-size:12px;line-height:1.5}
+.planning-confirm-task{display:flex;flex-direction:column;gap:5px;padding:12px 14px;border:1px solid #e5eaf1;border-radius:9px;background:#f8fafc;font-size:12px;color:#64748b}
+.planning-confirm-task strong{color:#263449;font-size:13px}
+.planning-confirm-task span{font-size:11px}
+.planning-confirm-warning{padding:13px 14px;border:1px solid #f2d49b;border-radius:10px;background:#fffbeb;color:#78551b;font-size:12px;line-height:1.55}
+.planning-confirm-warning>strong{display:block;margin-bottom:5px;color:#8a5a12;font-size:13px}
+.planning-confirm-warning p{margin:5px 0}
+.planning-confirm-warning ul{margin:7px 0 10px;padding-left:20px;max-height:150px;overflow:auto}
+.planning-confirm-warning li{padding:2px 0;color:#4b5563}
+.planning-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.planning-confirm-actions .planning-btn-danger{background:#b42318;border-color:#b42318;color:#fff}
+.planning-confirm-actions .planning-btn-danger:hover{background:#912018;border-color:#912018}
+@media(max-width:520px){.planning-confirm-card{padding:18px;border-radius:13px}.planning-confirm-actions{flex-direction:column-reverse}.planning-confirm-actions button{width:100%}}
+
+/* Custom Planning Columns */
+#planningManageColumns{white-space:nowrap}
+.planning-column-manager-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 2px;border-bottom:1px solid #edf1f6}
+.planning-column-manager-row label{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:#334155}
+.planning-column-manager-row label input{accent-color:var(--primary,#2f4f90)}
+.planning-column-manager-row label small{color:#8793a5;font-size:10px}
+.planning-column-order{display:flex;gap:3px;margin-left:auto}
+.planning-column-order button{width:25px;height:25px;border:1px solid #dce3ed;border-radius:5px;background:#fff;color:#42536c;cursor:pointer}
+.planning-column-order button:hover{background:#edf3fb}
+.planning-column-delete{color:#a33!important;font-size:11px!important;padding:5px 8px!important}
+.planning-table td [data-custom-value]{width:100%;min-width:90px;max-width:190px;padding:6px 7px;border:1px solid #dce3ed;border-radius:5px;background:#fff;color:#334155;font:inherit;font-size:11px}
+.planning-table td [data-custom-value]:focus{outline:2px solid #b7c9e8;border-color:#7f9ac5}
+.planning-table td [data-custom-value].is-saved{border-color:#38a169;background:#f0fff4}
+.planning-custom-not-applicable{color:#b1bac7}
+
+/* Master Gantt configurable information columns */
+.planning-gantt-left{width:auto;flex:0 0 auto;clip-path:none!important}
+.planning-gantt-corner,.planning-gantt-left-group,.planning-gantt-left-task{display:grid;align-items:stretch;padding:0!important;box-sizing:border-box}
+.planning-gantt-corner{height:72px!important;align-items:end;background:#f7f9fc!important}
+.planning-gantt-name-heading,.planning-gantt-column-heading{display:flex;align-items:center;padding:0 9px 10px;border-right:1px solid #e5ebf3;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px;font-weight:800;letter-spacing:.25px;color:#64748b}
+.planning-gantt-left-group{height:34px!important;grid-template-rows:1fr}
+.planning-gantt-left-group>span{display:flex;align-items:center;padding:0 10px;border-right:1px solid #e5ebf3;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.planning-gantt-left-task{height:42px!important;grid-template-rows:1fr;cursor:pointer}
+.planning-gantt-task-name{display:flex;align-items:center;gap:4px;min-width:0;padding:0 7px 0 9px;overflow:hidden;border-right:1px solid #edf1f6}
+.planning-gantt-task-name .planning-task-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.planning-gantt-data-cell{display:flex;align-items:center;min-width:0;padding:0 8px;border-right:1px solid #edf1f6;font-size:10px;color:#526176;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.planning-gantt-data-cell input,.planning-gantt-data-cell select{width:100%;min-width:0;max-width:100%;height:26px;padding:3px 5px;border:1px solid #dce4ef;border-radius:4px;background:#fff;font-size:10px;color:#40516a}
+.planning-gantt-column-picker{position:relative}
+.planning-gantt-column-picker summary{list-style:none;cursor:pointer;padding:7px 10px;border:1px solid #dce4ef;border-radius:6px;background:#fff;font-size:11px;font-weight:650;color:#40516a;white-space:nowrap}
+.planning-gantt-column-picker summary::-webkit-details-marker{display:none}
+.planning-gantt-column-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:190px;max-height:320px;overflow:auto;padding:11px;background:#fff;border:1px solid #dce4ef;border-radius:8px;box-shadow:0 8px 24px rgba(25,45,75,.16);display:flex;flex-direction:column;gap:8px}
+.planning-gantt-column-menu strong{font-size:11px;color:#263b59}
+.planning-gantt-column-menu label{display:flex;align-items:center;gap:7px;font-size:11px;color:#40516a;white-space:nowrap}
+.planning-gantt-column-menu small{padding-top:5px;border-top:1px solid #edf1f6;font-size:9px;color:#8290a3}
+.planning-gantt-nav{align-items:center}
+@media(max-width:900px){.planning-gantt-left{width:auto!important;flex-basis:auto!important}}
+@media(max-width:600px){.planning-gantt-left{width:auto!important;flex-basis:auto!important}}
+
+.planning-gantt-column-option{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.planning-gantt-column-option>span{display:flex;gap:3px}
+.planning-gantt-column-option button{width:22px;height:22px;padding:0;border:1px solid #e1e7ef;border-radius:4px;background:#fff;color:#526176;cursor:pointer}
+.planning-gantt-column-option button:disabled{opacity:.3;cursor:default}
+
+
+/* Combined Gantt alignment fix.
+   Preserve grid layout on all left-pane rows. The earlier drag-reorder
+   rule sets display:flex on draggable task rows, which breaks column alignment. */
+.planning-gantt-left > .planning-gantt-corner,
+.planning-gantt-left > .planning-gantt-left-group,
+.planning-gantt-left > .planning-gantt-left-task,
+.planning-gantt-left > .planning-gantt-left-task[draggable="true"],
+.planning-gantt-left > .planning-gantt-left-task[draggable="false"] {
+  display: grid !important;
+  align-items: stretch !important;
+  min-width: 0;
+}
+
+.planning-gantt-left > .planning-gantt-corner > *,
+.planning-gantt-left > .planning-gantt-left-group > *,
+.planning-gantt-left > .planning-gantt-left-task > * {
+  min-width: 0;
+}
+
+.planning-gantt-left > .planning-gantt-left-task {
+  grid-template-rows: 1fr;
+}
+
+.planning-gantt-left-task[draggable="true"] {
+  gap: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+.planning-gantt-task-name,
+.planning-gantt-data-cell {
+  min-width: 0 !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.planning-gantt-name-heading,
+.planning-gantt-column-heading,
+.planning-gantt-left-group > span {
+  box-sizing: border-box;
+}
+
+
+/* Reliable pointer-driven Gantt column drag */
+.planning-gantt-column-heading[data-gantt-header-id] {
+  cursor: grab;
+  user-select: none;
+}
+.planning-gantt-column-heading.is-column-dragging {
+  opacity: .45;
+  background: #eaf1fc !important;
+}
+.planning-gantt-column-heading.is-column-drop-before {
+  box-shadow: inset 3px 0 0 #2f4f90;
+  background: #eaf1fc !important;
+}
+.planning-gantt-column-heading.is-column-drop-after {
+  box-shadow: inset -3px 0 0 #2f4f90;
+  background: #eaf1fc !important;
+}
+
+/* Task progress monitoring */
+.planning-progress-editor{border:1px solid var(--border,#d9e2ef);border-radius:9px;background:#f8fafd;padding:12px 13px;margin:2px 0 14px}
+.planning-progress-editor-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px;color:#34445d;font-size:12px}
+.planning-progress-status{font-size:10px;font-weight:750;padding:4px 8px;border-radius:20px;background:#edf1f6;color:#64748b}
+.planning-progress-status[data-status="in-progress"]{background:#e8f1ff;color:#2457a6}
+.planning-progress-status[data-status="completed"]{background:#e8f7ee;color:#168044}
+.planning-progress-controls{display:grid;grid-template-columns:minmax(0,1fr) 82px;gap:12px;align-items:center}
+.planning-progress-controls input[type="range"]{width:100%;accent-color:#2f65b0;cursor:pointer}
+.planning-progress-number{display:flex;align-items:center;gap:5px;font-size:12px;color:#526176}
+.planning-progress-number input{width:100%;height:34px;border:1px solid var(--border,#d9e2ef);border-radius:6px;padding:0 7px;font:13px inherit;text-align:right}
+.planning-progress-track{height:7px;border-radius:8px;background:#e1e7ef;overflow:hidden;margin:9px 0 7px}
+.planning-progress-track span{display:block;height:100%;border-radius:8px;background:#2f65b0;transition:width .12s ease}
+.planning-progress-editor small{display:block;color:#78869a;font-size:10px}
+.planning-gantt-bar{isolation:isolate}
+.planning-gantt-progress-fill{position:absolute;inset:0 auto 0 0;z-index:0;display:block;height:100%;max-width:100%;background:rgba(255,255,255,.34);border-radius:inherit;pointer-events:none}
+.planning-gantt-bar.planning-gantt-summary-bar .planning-gantt-progress-fill{background:#16a34a;opacity:.95}
+.planning-gantt-bar .planning-link-handle{z-index:2}
