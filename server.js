@@ -52,6 +52,7 @@ const formRoutes = require('./routes/forms');
 const orgChartRoute = require('./routes/org_chart');
 const departmentRoutes = require('./routes/department');
 const planningProjectRoutes = require('./routes/planning_projects');
+const planningCalendarRoutes = require('./routes/planning_calendars');
 const sidebarRoutes = require('./routes/sidebar');
 const workspaceRoutes = require('./routes/workspace');
 
@@ -63,6 +64,7 @@ app.use('/api/forms', formRoutes);
 app.use('/api/org-chart', orgChartRoute); 
 app.use('/api/departments', departmentRoutes);
 app.use('/api/planning-projects', planningProjectRoutes);
+app.use('/api/planning-calendars', planningCalendarRoutes);
 app.use('/api/sidebar', sidebarRoutes);
 app.use('/api/workspace', workspaceRoutes);
 

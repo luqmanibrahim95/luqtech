@@ -1,6 +1,21 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../db/db');
+const { rescheduleCompanyTasks, normalizeOverrideDates } = require('../utils/planning_scheduler');
+
+// Validate and normalize task-specific dates that may be worked despite the project calendar.
+function normalizeWorkingDayOverrides(value) {
+  if (value == null) return [];
+  if (typeof value === 'string') { try { value = JSON.parse(value); } catch (_) { throw new Error('Invalid additional working date data.'); } }
+  if (!Array.isArray(value) || value.length > 366) throw new Error('Working-day exceptions must be an array of up to 366 dates.');
+  const dates = [...new Set(value.map(item => String(item)))];
+  for (const date of dates) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid additional working date. Use YYYY-MM-DD.');
+    const parsed = new Date(`${date}T00:00:00.000Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) throw new Error('Invalid additional working date.');
+  }
+  return dates.sort();
+}
 
 // Ambil semua task syarikat
 router.get('/planning-tasks', async (req, res) => {
@@ -14,6 +29,10 @@ router.get('/planning-tasks', async (req, res) => {
       `SELECT t.id, t.title,
               DATE_FORMAT(t.start, '%Y-%m-%d') AS start,
               DATE_FORMAT(t.end, '%Y-%m-%d') AS end,
+              t.working_day_overrides,
+              DATE_FORMAT(t.start, '%H:%i') AS start_time,
+              DATE_FORMAT(t.end, '%H:%i') AS end_time,
+              t.duration_value, t.duration_unit,
               t.color, t.project_id,
               COALESCE(t.progress, 0) AS progress,
               COALESCE(t.scheduling_mode, 'manual') AS scheduling_mode,
@@ -27,7 +46,13 @@ router.get('/planning-tasks', async (req, res) => {
       [user.company_id]
     );
 
-    res.json({ success: true, tasks: rows });
+    // Return task exceptions as arrays regardless of how the MySQL driver
+    // represents the JSON column (parsed Array or serialized JSON string).
+    const tasks = rows.map(row => ({
+      ...row,
+      working_day_overrides: [...normalizeOverrideDates(row.working_day_overrides)]
+    }));
+    res.json({ success: true, tasks });
   } catch (error) {
     console.error('Ralat ambil task:', error);
     res.status(500).json({ success: false, message: 'Ralat ambil task.' });
@@ -65,13 +90,20 @@ async function validateWbsParent(companyId, taskId, parentTaskId) {
 // Tambah task baru
 router.post('/planning-tasks', async (req, res) => {
   const user = req.user;
-  const { title, start, end, color, project_id, scheduling_mode, parent_task_id } = req.body;
+  const { title, start, end, start_time, end_time, duration_value, duration_unit, color, project_id, scheduling_mode, parent_task_id, working_day_overrides } = req.body;
 
   if (!user || !user.company_id || !title || !start || !end) {
     return res.status(400).json({ success: false, message: 'Input tidak lengkap' });
   }
 
   try {
+    const normalizedOverrides = normalizeWorkingDayOverrides(working_day_overrides);
+    const validUnit = ['days','weeks','months','hours'].includes(duration_unit) ? duration_unit : 'days';
+    const validDuration = Number(duration_value);
+    if (!Number.isFinite(validDuration) || validDuration <= 0) return res.status(400).json({ success:false, message:'Duration must be greater than zero.' });
+    const startDateTime = `${start} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(start_time || '') ? start_time : '08:30'}:00`;
+    const endDateTime = `${end} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(end_time || '') ? end_time : '16:30'}:00`;
+    if (new Date(startDateTime.replace(' ','T')) > new Date(endDateTime.replace(' ','T'))) return res.status(400).json({success:false,message:'Finish date/time must be after start date/time.'});
     const normalizedProjectId = project_id || null;
     const normalizedParentId = await validateWbsParent(user.company_id, null, parent_task_id);
     const [orderRows] = await pool.query(
@@ -80,15 +112,16 @@ router.post('/planning-tasks', async (req, res) => {
       [user.company_id, normalizedProjectId]
     );
     await pool.query(
-      `INSERT INTO planning_tasks (company_id, title, start, end, color, project_id, parent_task_id, scheduling_mode, sort_order, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [user.company_id, title, start, end, color || '#007bff', normalizedProjectId, normalizedParentId,
-       scheduling_mode === 'auto' ? 'auto' : 'manual', Number(orderRows[0]?.next_order || 0), user.id]
+      `INSERT INTO planning_tasks (company_id, title, start, end, duration_value, duration_unit, color, project_id, parent_task_id, scheduling_mode, sort_order, created_by, working_day_overrides)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [user.company_id, title, startDateTime, endDateTime, validDuration, validUnit, color || '#007bff', normalizedProjectId, normalizedParentId,
+       scheduling_mode === 'auto' ? 'auto' : 'manual', Number(orderRows[0]?.next_order || 0), user.id, JSON.stringify(normalizedOverrides)]
     );
 
     await rescheduleAutoTasks(user.company_id);
     res.json({ success: true });
   } catch (err) {
+    if (err.message && (err.message.startsWith('Working-day') || err.message.startsWith('Invalid additional working date'))) return res.status(400).json({ success: false, message: err.message });
     console.error('❌ Error insert task:', err);
     res.status(500).json({ success: false, message: 'SQL gagal' });
   }
@@ -383,17 +416,30 @@ router.post('/planning-tasks/outline', async (req, res) => {
 // Update task
 router.patch('/planning-tasks/:id', async (req, res) => {
   const { id } = req.params;
-  const { title, start, end, color, project_id, scheduling_mode, parent_task_id } = req.body;
+  const { title, start, end, start_time, end_time, duration_value, duration_unit, color, project_id, scheduling_mode, parent_task_id, progress, working_day_overrides } = req.body;
 
   try {
     if (!req.user || !req.user.company_id) return res.status(401).json({ success: false, message: 'User not in a company.' });
+    const validUnit = ['days','weeks','months','hours'].includes(duration_unit) ? duration_unit : 'days';
+    const validDuration = Number(duration_value);
+    if (!Number.isFinite(validDuration) || validDuration <= 0) return res.status(400).json({ success:false, message:'Duration must be greater than zero.' });
+    const startDateTime = `${start} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(start_time || '') ? start_time : '08:30'}:00`;
+    const endDateTime = `${end} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(end_time || '') ? end_time : '16:30'}:00`;
+    if (new Date(startDateTime.replace(' ','T')) > new Date(endDateTime.replace(' ','T'))) return res.status(400).json({success:false,message:'Finish date/time must be after start date/time.'});
     const normalizedProjectId = project_id || null;
     const normalizedParentId = await validateWbsParent(req.user.company_id, id, parent_task_id);
     const [currentRows] = await pool.query(
-      'SELECT project_id, sort_order FROM planning_tasks WHERE id = ? AND company_id = ?',
+      'SELECT project_id, sort_order, COALESCE(progress, 0) AS progress, working_day_overrides FROM planning_tasks WHERE id = ? AND company_id = ?',
       [id, req.user.company_id]
     );
     if (!currentRows.length) return res.status(404).json({ success: false, message: 'Task not found.' });
+    const normalizedOverrides = normalizeWorkingDayOverrides(working_day_overrides === undefined ? currentRows[0].working_day_overrides : working_day_overrides);
+    const normalizedProgress = progress === undefined
+      ? Number(currentRows[0].progress || 0)
+      : Number(progress);
+    if (!Number.isInteger(normalizedProgress) || normalizedProgress < 0 || normalizedProgress > 100) {
+      return res.status(400).json({ success: false, message: 'Task progress must be a whole number from 0 to 100.' });
+    }
     const currentProjectId = currentRows[0].project_id == null ? null : String(currentRows[0].project_id);
     const nextProjectId = normalizedProjectId == null ? null : String(normalizedProjectId);
     let nextSortOrder = Number(currentRows[0].sort_order || 0);
@@ -407,15 +453,16 @@ router.patch('/planning-tasks/:id', async (req, res) => {
     }
     await pool.query(
       `UPDATE planning_tasks
-       SET title = ?, start = ?, end = ?, color = ?, project_id = ?, parent_task_id = ?, scheduling_mode = ?, sort_order = ?
+       SET title = ?, start = ?, end = ?, duration_value = ?, duration_unit = ?, color = ?, project_id = ?, parent_task_id = ?, scheduling_mode = ?, sort_order = ?, progress = ?, working_day_overrides = ?
        WHERE id = ? AND company_id = ?`,
-      [title, start, end, color || '#007bff', normalizedProjectId, normalizedParentId,
-       scheduling_mode === 'auto' ? 'auto' : 'manual', nextSortOrder, id, req.user.company_id]
+      [title, startDateTime, endDateTime, validDuration, validUnit, color || '#007bff', normalizedProjectId, normalizedParentId,
+       scheduling_mode === 'auto' ? 'auto' : 'manual', nextSortOrder, normalizedProgress, JSON.stringify(normalizedOverrides), id, req.user.company_id]
     );
 
     await rescheduleAutoTasks(req.user.company_id);
-    res.json({ success: true });
+    res.json({ success: true, progress: normalizedProgress });
   } catch (err) {
+    if (err.message && (err.message.startsWith('Working-day') || err.message.startsWith('Invalid additional working date'))) return res.status(400).json({ success: false, message: err.message });
     console.error('❌ Error update task:', err);
     res.status(500).json({ success: false, error: 'Gagal kemaskini data' });
   }
@@ -510,94 +557,18 @@ async function recalculateSummaryTaskDates(companyId) {
 }
 
 // Recalculate only Auto Scheduled tasks. Manual tasks are never moved automatically.
-async function rescheduleAutoTasks(companyId, options = {}) {
-  const [taskRows] = await pool.query(
-    `SELECT id,
-            DATE_FORMAT(planning_tasks.start, '%Y-%m-%d') AS start,
-            DATE_FORMAT(planning_tasks.end, '%Y-%m-%d') AS end,
-            COALESCE(scheduling_mode, 'manual') AS scheduling_mode
-     FROM planning_tasks WHERE company_id = ?`,
-    [companyId]
-  );
-  const [links] = await pool.query(
-    `SELECT predecessor_task_id, successor_task_id, dependency_type, lag_days
-     FROM planning_task_dependencies WHERE company_id = ?`,
-    [companyId]
-  );
-
-  const tasks = new Map(taskRows.map(t => [String(t.id), {
-    ...t, startDate: dateAtUtc(t.start), endDate: dateAtUtc(t.end)
-  }]));
-  const incoming = new Map();
-  links.forEach(link => {
-    const key = String(link.successor_task_id);
-    if (!incoming.has(key)) incoming.set(key, []);
-    incoming.get(key).push(link);
-  });
-
-  // Topological ordering. API rejects cycles, but keep this defensive.
-  const indegree = new Map([...tasks.keys()].map(id => [id, 0]));
-  const outgoing = new Map();
-  links.forEach(link => {
-    const a = String(link.predecessor_task_id), b = String(link.successor_task_id);
-    if (!tasks.has(a) || !tasks.has(b)) return;
-    indegree.set(b, (indegree.get(b) || 0) + 1);
-    if (!outgoing.has(a)) outgoing.set(a, []);
-    outgoing.get(a).push(b);
-  });
-  const queue = [...indegree.entries()].filter(([, n]) => n === 0).map(([id]) => id);
-  const ordered = [];
-  while (queue.length) {
-    const id = queue.shift();
-    ordered.push(id);
-    (outgoing.get(id) || []).forEach(next => {
-      indegree.set(next, indegree.get(next) - 1);
-      if (indegree.get(next) === 0) queue.push(next);
-    });
+async function rescheduleAutoTasks(companyId) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await rescheduleCompanyTasks(connection, companyId);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  for (const id of ordered) {
-    const task = tasks.get(id);
-    if (!task || task.scheduling_mode !== 'auto' || !task.startDate || !task.endDate) continue;
-    const deps = incoming.get(id) || [];
-    if (!deps.length) continue;
-    const duration = durationDays(task.startDate, task.endDate);
-    // Auto Scheduled tasks must follow dependency dates in both directions.
-    // Do not preserve a later original start when the dependency allows an earlier one.
-    let requiredStart = null;
-    for (const dep of deps) {
-      const pred = tasks.get(String(dep.predecessor_task_id));
-      if (!pred || !pred.startDate || !pred.endDate) continue;
-      const lag = Number(dep.lag_days || 0);
-      let candidateStart;
-      switch (dep.dependency_type) {
-        case 'SS':
-          candidateStart = addDaysUtc(pred.startDate, lag);
-          break;
-        case 'FF':
-          candidateStart = addDaysUtc(pred.endDate, lag - (duration - 1));
-          break;
-        case 'SF':
-          candidateStart = addDaysUtc(pred.startDate, lag - (duration - 1));
-          break;
-        case 'FS':
-        default:
-          candidateStart = addDaysUtc(pred.endDate, lag + 1);
-          break;
-      }
-      if (requiredStart === null || candidateStart > requiredStart) requiredStart = candidateStart;
-    }
-    if (requiredStart && requiredStart.getTime() !== task.startDate.getTime()) {
-      const nextEnd = addDaysUtc(requiredStart, duration - 1);
-      await pool.query(
-        'UPDATE planning_tasks SET `start` = ?, `end` = ? WHERE id = ? AND company_id = ?',
-        [dateIsoUtc(requiredStart), dateIsoUtc(nextEnd), task.id, companyId]
-      );
-      task.startDate = requiredStart;
-      task.endDate = nextEnd;
-    }
-  }
-  await recalculateSummaryTaskDates(companyId);
 }
 
 router.get('/planning-dependencies', async (req, res) => {
@@ -686,6 +657,101 @@ router.post('/planning-dependencies', async (req, res) => {
   } catch (err) {
     console.error('POST planning dependencies:', err);
     return res.status(500).json({ success: false, message: 'Unable to create dependency. Check that the SQL migration has been applied.' });
+  }
+});
+
+router.put('/planning-dependencies/:id', async (req, res) => {
+  const user = requirePlanningAdmin(req, res);
+  if (!user) return;
+  const id = Number(req.params.id);
+  const predecessorId = Number(req.body.predecessor_task_id);
+  const type = String(req.body.dependency_type || 'FS').toUpperCase();
+  const lag = Number(req.body.lag_days ?? 0);
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return res.status(400).json({ success: false, message: 'Invalid dependency ID.' });
+  }
+  if (!Number.isSafeInteger(predecessorId) || predecessorId <= 0) {
+    return res.status(400).json({ success: false, message: 'Choose a valid predecessor task.' });
+  }
+  if (!['FS', 'SS', 'FF', 'SF'].includes(type)) {
+    return res.status(400).json({ success: false, message: 'Invalid dependency type.' });
+  }
+  if (!Number.isInteger(lag) || lag < -3650 || lag > 3650) {
+    return res.status(400).json({ success: false, message: 'Lag/Lead must be between -3650 and 3650 days.' });
+  }
+
+  try {
+    const [linkRows] = await pool.query(
+      `SELECT id, predecessor_task_id, successor_task_id
+       FROM planning_task_dependencies WHERE id = ? AND company_id = ?`,
+      [id, user.company_id]
+    );
+    if (!linkRows.length) return res.status(404).json({ success: false, message: 'Dependency not found.' });
+    const link = linkRows[0];
+    const successorId = Number(link.successor_task_id);
+    if (predecessorId === successorId) {
+      return res.status(400).json({ success: false, message: 'A task cannot be its own predecessor.' });
+    }
+
+    const [taskRows] = await pool.query(
+      'SELECT id FROM planning_tasks WHERE company_id = ? AND id IN (?, ?)',
+      [user.company_id, predecessorId, successorId]
+    );
+    if (taskRows.length !== 2) {
+      return res.status(404).json({ success: false, message: 'Both tasks must belong to your company.' });
+    }
+
+    const [duplicateRows] = await pool.query(
+      `SELECT id FROM planning_task_dependencies
+       WHERE company_id = ? AND predecessor_task_id = ? AND successor_task_id = ? AND id <> ?`,
+      [user.company_id, predecessorId, successorId, id]
+    );
+    if (duplicateRows.length) {
+      return res.status(409).json({ success: false, message: 'This predecessor is already linked to the task.' });
+    }
+
+    const [allLinks] = await pool.query(
+      `SELECT predecessor_task_id, successor_task_id
+       FROM planning_task_dependencies WHERE company_id = ? AND id <> ?`,
+      [user.company_id, id]
+    );
+    // Rebuild the graph without the current link, then reject any edit that closes a cycle.
+    const graph = new Map();
+    allLinks.forEach(item => {
+      const from = String(item.predecessor_task_id);
+      const to = String(item.successor_task_id);
+      if (!graph.has(from)) graph.set(from, []);
+      graph.get(from).push(to);
+    });
+    const target = String(predecessorId);
+    const stack = [String(successorId)];
+    const visited = new Set();
+    while (stack.length) {
+      const node = stack.pop();
+      if (node === target) {
+        return res.status(409).json({
+          success: false,
+          code: 'CIRCULAR_DEPENDENCY',
+          message: 'This change would create a circular dependency.'
+        });
+      }
+      if (visited.has(node)) continue;
+      visited.add(node);
+      (graph.get(node) || []).forEach(next => stack.push(next));
+    }
+
+    await pool.query(
+      `UPDATE planning_task_dependencies
+       SET predecessor_task_id = ?, dependency_type = ?, lag_days = ?
+       WHERE id = ? AND company_id = ?`,
+      [predecessorId, type, lag, id, user.company_id]
+    );
+    await rescheduleAutoTasks(user.company_id);
+    return res.json({ success: true, message: 'Dependency updated.' });
+  } catch (err) {
+    console.error('PUT planning dependency:', err);
+    return res.status(500).json({ success: false, message: 'Unable to update dependency.' });
   }
 });
 

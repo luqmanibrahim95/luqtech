@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node tests/planning_scheduler.test.js && node tests/planning_time_scheduler.test.js && node tests/planning_working_day_overrides.test.js && node tests/auth_tokens.test.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

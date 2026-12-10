@@ -5,7 +5,7 @@ window.loadPlanningCalendar = function () {
   const root = document.querySelector('.center-panel');
   if (!root) return;
 
-  const state = { tasks: [], projects: [], dependencies: [], customColumns: [], customValues: {}, visibleCustomColumns: [], visibleGanttColumns: ['start','finish','period','progress','status'], view: 'gantt', selectedTaskId: null, monthOffset: 0, timelineScrollLeft: null, collapsedWbs: new Set(), selectedWbsIds: new Set(), calendarShowSummary: false };
+  const state = { tasks: [], projects: [], calendars: [], calendarDetails: {}, dependencies: [], customColumns: [], customValues: {}, visibleCustomColumns: [], visibleGanttColumns: ['start','finish','period','progress','status'], view: 'gantt', selectedTaskId: null, monthOffset: 0, timelineScrollLeft: null, collapsedWbs: new Set(), selectedWbsIds: new Set(), calendarShowSummary: false, selectedProjectIds: null, workingDayOverrides: [] };
   const calendarSummaryPreferenceKey = `luqtech_calendar_show_summary_${window.currentUser?.id || window.userId || 'default'}`;
   try { state.calendarShowSummary = localStorage.getItem(calendarSummaryPreferenceKey) === 'true'; } catch (_) {}
   const isAdmin = Boolean(window.isAdmin);
@@ -20,13 +20,90 @@ window.loadPlanningCalendar = function () {
   const iso = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
   const fmt = value => { const d = dateOnly(value); return d ? d.toLocaleDateString('ms-MY',{day:'2-digit',month:'short',year:'numeric'}) : '—'; };
   const dayDiff = (a,b) => { const x=dateOnly(a), y=dateOnly(b); return x&&y ? Math.max(1,Math.round((y-x)/86400000)+1) : 0; };
+  const dateTimeValue = (date,time) => date && time ? `${date}T${time}` : '';
+  const parseLocalDateTime = value => { const d = new Date(value); return Number.isNaN(d.getTime()) ? null : d; };
+  function taskCalendar() {
+    const project = state.projects.find(p => String(p.id) === String($('#planningProject').value));
+    return project?.calendar_id ? state.calendarDetails[String(project.calendar_id)] : null;
+  }
+  function calendarDay(date, calendar, overrideDates = []) {
+    const day = date.getDay();
+    if (!calendar) return { start_time:'00:00', break_start:null, break_end:null, end_time:'23:59' };
+    const key = iso(date);
+    const row=(calendar.weekly_schedule||[]).find(x=>Number(x.day_of_week)===day);
+    if (overrideDates.includes(key)) return row || { start_time:'08:30', break_start:'13:00', break_end:'14:00', end_time:'16:30' };
+    if ((calendar.holidays||[]).some(h=>h.date===key)) return null;
+    return row || null;
+  }
+  function parseWorkingDayOverrideDates(value) {
+    // mysql2 may expose a MySQL JSON column as either an Array or a JSON string.
+    // Accept both formats so opening an existing task never aborts the edit modal.
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value); } catch (_) { return []; }
+    }
+    if (!Array.isArray(value)) return [];
+    return value;
+  }
+  function renderWorkingDayOverrides(dates = state.workingDayOverrides) {
+    state.workingDayOverrides = [...new Set(parseWorkingDayOverrideDates(dates).map(String).filter(value => /^\d{4}-\d{2}-\d{2}$/.test(value)))].sort();
+    const list = $('#planningWorkingDayOverrideList');
+    if (!list) return;
+    list.innerHTML = state.workingDayOverrides.length
+      ? state.workingDayOverrides.map(date => `<span class="planning-override-date">${esc(fmt(date))}<button type="button" data-remove-working-override="${esc(date)}" aria-label="Remove ${esc(date)}">×</button></span>`).join('')
+      : '<span class="planning-override-empty">No additional working dates selected.</span>';
+    list.querySelectorAll('[data-remove-working-override]').forEach(button => button.addEventListener('click', () => { renderWorkingDayOverrides(state.workingDayOverrides.filter(date => date !== button.dataset.removeWorkingOverride)); recalculateFinishFromDuration(); }));
+  }
+  function currentWorkingDayOverrides() { return state.workingDayOverrides || []; }
+  function shiftDate(date,days){const d=new Date(date);d.setDate(d.getDate()+days);return d;}
+  function fmtDateInput(date){return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;}
+  function addCalendarMonths(start, months) {
+    const d=new Date(start), day=d.getDate(); d.setDate(1); d.setMonth(d.getMonth()+months);
+    const last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate(); d.setDate(Math.min(day,last)); return d;
+  }
+  function addCalendarPeriod(start, value, unit) {
+    const n=Number(value); if(!Number.isFinite(n)||n<=0) throw new Error('Duration must be greater than zero.');
+    if(unit==='weeks'||unit==='months') {
+      if(!Number.isInteger(n)) throw new Error('Weeks and Months must be whole numbers.');
+      const boundary=unit==='weeks'?shiftDate(start,n*7):addCalendarMonths(start,n);
+      boundary.setDate(boundary.getDate()-1);
+      const lastSchedule=calendarDay(boundary,taskCalendar()); const finishTime=lastSchedule?.end_time||'16:30'; const [fh,fm]=finishTime.split(':').map(Number); boundary.setHours(fh,fm,0,0); return boundary;
+    }
+    const calendar=taskCalendar(); const overrides=currentWorkingDayOverrides(); let cursor=new Date(start); let remaining=unit==='days'?Math.ceil(n):0;
+    if(unit==='hours') {
+      let minutes=n*60;
+      for(let guard=0;guard<36600&&minutes>0;guard++){
+        const row=calendarDay(cursor,calendar,overrides);
+        if(!row){cursor=shiftDate(cursor,1);cursor.setHours(0,0,0,0);continue;}
+        const parts=[[row.start_time,row.break_start],[row.break_end,row.end_time]].filter(x=>x[0]&&x[1]);
+        let advanced=false;
+        for(const [a,b] of parts){const [ah,am]=a.split(':').map(Number),[bh,bm]=b.split(':').map(Number);const begin=new Date(cursor);begin.setHours(ah,am,0,0);const finish=new Date(cursor);finish.setHours(bh,bm,0,0);if(cursor<begin)cursor=begin;if(cursor>=finish)continue;const available=(finish-cursor)/60000;if(minutes<=available){cursor=new Date(cursor.getTime()+minutes*60000);minutes=0;break;}minutes-=available;cursor=finish;advanced=true;}
+        if(minutes>0){cursor=shiftDate(cursor,1);cursor.setHours(0,0,0,0);}
+      }
+      if(minutes>0)throw new Error('Unable to calculate duration using this calendar.'); return cursor;
+    }
+    if(unit==='days'){
+      let finalSchedule=null; for(let guard=0;guard<36600&&remaining>0;guard++){finalSchedule=calendarDay(cursor,calendar,overrides);if(finalSchedule)remaining--;if(remaining>0)cursor=shiftDate(cursor,1);}
+      if(remaining>0)throw new Error('Unable to calculate working days.'); const finishTime=finalSchedule?.end_time||'16:30'; const [fh,fm]=finishTime.split(':').map(Number); cursor.setHours(fh,fm,0,0); return cursor;
+    }
+    throw new Error('Unsupported duration unit.');
+  }
+  function recalculateFinishFromDuration(){
+    const start=parseLocalDateTime(dateTimeValue($('#planningStart').value,$('#planningStartTime').value)); if(!start)return;
+    try{const finish=addCalendarPeriod(start,$('#planningDuration').value,$('#planningDurationUnit').value);$('#planningEnd').value=fmtDateInput(finish);$('#planningEndTime').value=`${String(finish.getHours()).padStart(2,'0')}:${String(finish.getMinutes()).padStart(2,'0')}`;$('#planningFormMessage').textContent='';}catch(e){$('#planningFormMessage').textContent=e.message;}
+  }
+  function recalculateDurationFromFinish(){
+    const start=parseLocalDateTime(dateTimeValue($('#planningStart').value,$('#planningStartTime').value)),finish=parseLocalDateTime(dateTimeValue($('#planningEnd').value,$('#planningEndTime').value));if(!start||!finish||finish<start)return;
+    const unit=$('#planningDurationUnit').value;let value;
+    if(unit==='hours'){value=Math.max(0.01,Math.round((finish-start)/3600000*100)/100);}else if(unit==='weeks'){value=Math.max(1,Math.round((finish-start)/86400000/7)+1/7);}else if(unit==='months'){let n=0;while(n<1200){const boundary=addCalendarMonths(start,n+1);boundary.setDate(boundary.getDate()-1);if(boundary<=finish)n++;else break;}value=Math.max(1,n||1);}else{let d=new Date(start),count=0,cal=taskCalendar(),overrides=currentWorkingDayOverrides();for(let i=0;i<36600&&d<=finish;i++,d=shiftDate(d,1))if(calendarDay(d,cal,overrides))count++;value=Math.max(1,count);}
+    $('#planningDuration').value=String(value);
+  }
   const today = new Date(); today.setHours(0,0,0,0);
 
   root.innerHTML = `
     <section class="planning-page" id="planningPage">
       <div class="planning-heading">
         <div><div class="planning-eyebrow">LUQTECH WORKSPACE</div><h1>Master Planning</h1><p>Pusat perancangan projek dan aktiviti syarikat</p></div>
-        <div class="planning-heading-actions">${isAdmin ? '<button class="planning-btn planning-btn-secondary" id="planningManageProjects" type="button">⚙ Manage Projects</button>' : ''}<button class="planning-btn planning-btn-secondary" id="planningRefresh" type="button">↻ Refresh</button>${isAdmin ? '<button class="planning-btn planning-btn-primary" id="planningAddTask" type="button">＋ New Task</button>' : ''}</div>
+        <div class="planning-heading-actions">${isAdmin ? '<button class="planning-btn planning-btn-secondary" id="planningManageCalendars" type="button">▦ Work Calendars</button><button class="planning-btn planning-btn-secondary" id="planningManageProjects" type="button">⚙ Manage Projects</button>' : ''}<button class="planning-btn planning-btn-secondary" id="planningRefresh" type="button">↻ Refresh</button>${isAdmin ? '<button class="planning-btn planning-btn-primary" id="planningAddTask" type="button">＋ New Task</button>' : ''}</div>
       </div>
       <div class="planning-kpis" id="planningKpis"></div>
       <div class="planning-toolbar">
@@ -35,11 +112,23 @@ window.loadPlanningCalendar = function () {
           <button type="button" data-view="list">☷ Task List</button>
           <button type="button" data-view="calendar">▦ Calendar</button>
         </div>
-        <div class="planning-filters"><select id="planningProjectFilter" aria-label="Filter projek"><option value="">All Projects</option></select><input id="planningSearch" type="search" placeholder="Search task..." aria-label="Search task"></div>
+        <div class="planning-filters">
+          <div class="planning-project-filter" id="planningProjectFilterWrap">
+            <button type="button" class="planning-project-filter-trigger" id="planningProjectFilterTrigger" aria-haspopup="true" aria-expanded="false" aria-controls="planningProjectFilterPanel"><span id="planningProjectFilterLabel">All Projects</span><span class="planning-project-filter-chevron">▾</span></button>
+            <section class="planning-project-filter-panel" id="planningProjectFilterPanel" hidden aria-label="Select projects">
+              <div class="planning-project-filter-panel-head"><strong>Filter Projects</strong><span id="planningProjectFilterCount">All projects</span></div>
+              <input id="planningProjectFilterSearch" class="planning-project-filter-search" type="search" placeholder="Search projects..." aria-label="Search projects">
+              <div class="planning-project-filter-actions"><button type="button" id="planningProjectSelectAll">Select All</button><button type="button" id="planningProjectClearAll">Clear</button></div>
+              <div class="planning-project-filter-options" id="planningProjectFilterOptions"></div>
+              <div class="planning-project-filter-footer"><span id="planningProjectFilterDraftCount">All projects selected</span><button type="button" class="planning-btn planning-btn-primary" id="planningProjectFilterApply">Apply Filter</button></div>
+            </section>
+          </div>
+          <input id="planningSearch" type="search" placeholder="Search task..." aria-label="Search task">
+        </div>
         ${isAdmin ? '<button type="button" class="planning-btn planning-btn-secondary" id="planningManageColumns">▤ Manage Columns</button>' : ''}<div class="planning-wbs-toolbar" id="planningWbsToolbar" hidden><span id="planningWbsSelectionCount">0 selected</span><small class="planning-wbs-selection-hint">Ctrl+Click to select multiple</small><button type="button" class="planning-btn planning-btn-secondary" data-wbs-action="indent">⇥ Indent</button><button type="button" class="planning-btn planning-btn-secondary" data-wbs-action="outdent">⇤ Outdent</button><button type="button" class="planning-btn planning-btn-quiet" data-wbs-action="clear">Clear</button></div>
       </div>
       <div class="planning-content" id="planningContent"><div class="planning-loading">Loading master planning...</div></div>
-      <div class="planning-legend"><span><i class="planning-dot planning-dot-blue"></i> Scheduled task</span><span><i class="planning-dot planning-dot-green"></i> Completed (visual guide)</span><span><i class="planning-dot planning-dot-gold"></i> Upcoming / attention</span></div>
+      <div class="planning-legend"><span><i class="planning-dot planning-dot-blue"></i> Scheduled task</span><span><i class="planning-dot planning-dot-green"></i> Completed (visual guide)</span><span><i class="planning-dot planning-dot-gold"></i> Upcoming / attention</span><span><i class="planning-dot planning-dot-offday"></i> Non-working day</span><span><i class="planning-dot planning-dot-holiday"></i> Public / company holiday</span></div>
       <div class="planning-modal" id="planningModal" hidden>
         <div class="planning-modal-backdrop" data-close-modal></div>
         <section class="planning-modal-card" role="dialog" aria-modal="true" aria-labelledby="planningModalTitle">
@@ -48,9 +137,16 @@ window.loadPlanningCalendar = function () {
             <label class="planning-field planning-field-wide">Project<select id="planningProject" name="project_id"><option value="">General / No Project</option></select></label>
             <label class="planning-field planning-field-wide">Task name<input id="planningTaskName" name="title" required maxlength="200" placeholder="Enter task name"></label>
             <label class="planning-field planning-field-wide">Parent task (optional)<select id="planningParentTask"><option value="">Top-level task</option></select></label>
-            <div class="planning-form-grid" id="planningDateFields"><label class="planning-field" id="planningStartField">Start date<input id="planningStart" name="start" type="date" required></label><label class="planning-field" id="planningEndField">Finish date<input id="planningEnd" name="end" type="date" required></label></div>
-            <div class="planning-form-grid"><label class="planning-field" id="planningDurationField">Duration (calendar days)<input id="planningDuration" type="number" min="1" readonly></label><label class="planning-field">Task colour<input id="planningColor" type="color" value="#2f4f90"></label></div>
+            <div class="planning-form-grid" id="planningDateFields"><label class="planning-field" id="planningStartField">Start date<input id="planningStart" name="start" type="date" required></label><label class="planning-field" id="planningStartTimeField">Start time<input id="planningStartTime" type="time" value="08:30" required></label><label class="planning-field" id="planningEndField">Finish date<input id="planningEnd" name="end" type="date" required></label><label class="planning-field" id="planningEndTimeField">Finish time<input id="planningEndTime" type="time" value="16:30" required></label></div>
+            <div class="planning-form-grid"><label class="planning-field" id="planningDurationField">Duration<input id="planningDuration" type="number" min="0.01" step="0.01" value="1" required></label><label class="planning-field">Duration unit<select id="planningDurationUnit"><option value="days">Days</option><option value="weeks">Weeks</option><option value="months">Months</option><option value="hours">Hours</option></select></label></div>
+            <label class="planning-field planning-field-wide">Task colour<input id="planningColor" type="color" value="#2f4f90"></label>
             <label class="planning-field planning-field-wide" id="planningSchedulingModeField">Scheduling mode<select id="planningSchedulingMode"><option value="manual">Manual Scheduled</option><option value="auto">Auto Scheduled</option></select></label>
+            <section class="planning-working-override" id="planningWorkingOverrideSection">
+              <div class="planning-dependency-heading"><strong>Additional Working Dates</strong><span>Allow this task to proceed on selected non-working days only.</span></div>
+              <div class="planning-override-add"><label class="planning-field">Select date<input type="date" id="planningWorkingOverrideDate"></label><button type="button" class="planning-btn planning-btn-secondary" id="planningAddWorkingOverride">＋ Add date</button></div>
+              <div class="planning-working-override-list" id="planningWorkingDayOverrideList"></div>
+              <p class="planning-dependency-note">These exceptions apply only to this task. The project Work Calendar and off-day shading remain unchanged.</p>
+            </section>
             <section class="planning-progress-editor" id="planningProgressEditor" hidden>
               <div class="planning-progress-editor-head"><strong>Task Progress</strong><span id="planningProgressStatus" class="planning-progress-status">Not Started</span></div>
               <div class="planning-progress-controls">
@@ -62,17 +158,17 @@ window.loadPlanningCalendar = function () {
             </section>
             <div class="planning-wbs-summary-notice" id="planningWbsSummaryNotice" hidden><strong>Summary Task</strong><span>Dates and duration are calculated automatically from its subtasks. Edit the subtasks to change this schedule.</span></div>
             <section class="planning-dependency-editor" id="planningDependencyEditor" hidden>
-              <div class="planning-dependency-heading"><strong>Task Dependencies</strong><span>Predecessors control this task's schedule</span></div>
+              <div class="planning-dependency-heading"><strong>Task Dependencies</strong><span>Predecessors control this task's schedule using the project's working calendar</span></div>
               <div class="planning-form-grid">
                 <label class="planning-field">Predecessor task<select id="planningPredecessor"><option value="">Choose predecessor...</option></select></label>
                 <label class="planning-field">Relationship<select id="planningDependencyType"><option value="FS">FS — Finish to Start</option><option value="SS">SS — Start to Start</option><option value="FF">FF — Finish to Finish</option><option value="SF">SF — Start to Finish</option></select></label>
               </div>
               <div class="planning-form-grid">
-                <label class="planning-field">Lag / Lead (days)<input id="planningDependencyLag" type="number" step="1" value="0" min="-3650" max="3650"></label>
+                <label class="planning-field">Lag / Lead (working days)<input id="planningDependencyLag" type="number" step="1" value="0" min="-3650" max="3650"></label>
                 <div class="planning-field"><span>&nbsp;</span><button type="button" class="planning-btn planning-btn-secondary" id="planningAddDependency">＋ Add predecessor</button></div>
               </div>
               <div id="planningDependencyList" class="planning-dependency-list"></div>
-              <p class="planning-dependency-note">Auto Scheduled tasks move when their predecessors require it. Manual Scheduled tasks keep their dates and may show a scheduling conflict.</p>
+              <p class="planning-dependency-note">Lag / Lead is measured in working days using the successor project's calendar. Auto Scheduled tasks follow dependencies; Manual Scheduled task dates are preserved.</p>
             </section>
             <div class="planning-form-actions"><button type="button" class="planning-btn planning-btn-danger" id="planningDeleteTask" hidden>🗑 Delete Task</button><span class="planning-form-actions-spacer"></span><button type="button" class="planning-btn planning-btn-secondary" data-close-modal>Cancel</button><button type="submit" class="planning-btn planning-btn-primary">Save Task</button></div>
             <p class="planning-form-message" id="planningFormMessage" role="status"></p>
@@ -84,13 +180,43 @@ window.loadPlanningCalendar = function () {
         <section class="planning-modal-card planning-projects-modal-card" role="dialog" aria-modal="true" aria-labelledby="planningProjectsTitle">
           <div class="planning-modal-head"><div><span class="planning-eyebrow">PROJECT ADMINISTRATION</span><h2 id="planningProjectsTitle">Manage Projects</h2></div><button type="button" class="planning-icon-btn" data-close-projects aria-label="Close">×</button></div>
           <form id="planningProjectForm" class="planning-project-form">
-            <label class="planning-field planning-field-wide">Project name<input id="planningProjectName" name="project_name" required maxlength="180" placeholder="Enter project name"></label>
+            <div class="planning-project-fields">
+              <label class="planning-field">Project name<input id="planningProjectName" name="project_name" required maxlength="180" placeholder="Enter project name"></label>
+              <label class="planning-field">Working calendar<select id="planningProjectCalendar"><option value="">No Calendar — all 7 days are working</option></select></label>
+            </div>
             <div class="planning-project-form-actions"><button type="button" class="planning-btn planning-btn-secondary" id="planningCancelProjectEdit" hidden>Cancel edit</button><button type="submit" class="planning-btn planning-btn-primary" id="planningSaveProject">＋ Add Project</button></div>
             <p class="planning-form-message" id="planningProjectMessage" role="status"></p>
           </form>
           <div class="planning-project-list-head"><h3>Existing projects</h3><span id="planningProjectCount"></span></div>
           <div id="planningProjectList" class="planning-project-list"></div>
           <p class="planning-project-note">Projects with existing tasks cannot be deleted. Move or remove their tasks first.</p>
+        </section>
+      </div>
+      <div class="planning-modal" id="planningCalendarsModal" hidden>
+        <div class="planning-modal-backdrop" data-close-calendars></div>
+        <section class="planning-modal-card planning-projects-modal-card" role="dialog" aria-modal="true" aria-labelledby="planningCalendarsTitle">
+          <div class="planning-modal-head"><div><span class="planning-eyebrow">SCHEDULING CONFIGURATION</span><h2 id="planningCalendarsTitle">Working Calendars</h2></div><button type="button" class="planning-icon-btn" data-close-calendars aria-label="Close">×</button></div>
+          <form id="planningCalendarForm" class="planning-calendar-form">
+            <input type="hidden" id="planningCalendarId">
+            <div class="planning-calendar-fields">
+              <label class="planning-field">Calendar name<input id="planningCalendarName" maxlength="120" required placeholder="e.g. Standard Company Calendar"></label>
+              <label class="planning-field">Description<input id="planningCalendarDescription" maxlength="500" placeholder="Optional description"></label>
+            </div>
+            <section class="planning-calendar-section" aria-labelledby="planningWorkingDaysHeading">
+              <div class="planning-project-list-head"><h3 id="planningWorkingDaysHeading">Working days</h3><span>Choose at least one day</span></div>
+              <div class="planning-calendar-schedule">
+                ${[{day:0,label:'Sunday',working:false},{day:1,label:'Monday',working:true},{day:2,label:'Tuesday',working:true},{day:3,label:'Wednesday',working:true},{day:4,label:'Thursday',working:true},{day:5,label:'Friday',working:true},{day:6,label:'Saturday',working:false}].map(d => `<div class="planning-calendar-day-row" data-calendar-day="${d.day}"><label class="planning-calendar-day-toggle"><input type="checkbox" value="${d.day}" ${d.working?'checked':''}><span>${d.label}</span></label><div class="planning-calendar-time-fields"><label>Start<input type="time" data-time="start_time" value="08:30"></label><label>Break starts<input type="time" data-time="break_start" value="13:00"></label><label>Break ends<input type="time" data-time="break_end" value="14:00"></label><label>Finish<input type="time" data-time="end_time" value="16:30"></label></div></div>`).join('')}
+              </div>
+              <p class="planning-field-help">Default: 8:30 AM–4:30 PM with 1:00 PM–2:00 PM lunch break. Untick a day to mark it non-working.</p>
+            </section>
+            <label class="planning-field planning-field-wide planning-calendar-holidays-field">Holidays <span class="planning-field-help">One holiday per line, using YYYY-MM-DD | Holiday name</span><textarea id="planningCalendarHolidays" rows="4" placeholder="2026-01-01 | New Year's Day&#10;2026-02-17 | Company Holiday"></textarea></label>
+            <p class="planning-project-note">Working-hour settings are saved per calendar. The current Gantt scheduler remains date-based until the time-aware scheduling engine is enabled in the next upgrade phase.</p>
+            <div class="planning-project-form-actions"><button type="button" class="planning-btn planning-btn-secondary" id="planningCancelCalendarEdit" hidden>Cancel edit</button><button type="submit" class="planning-btn planning-btn-primary" id="planningSaveCalendar">＋ Create Calendar</button></div>
+            <p class="planning-form-message" id="planningCalendarMessage" role="status"></p>
+          </form>
+          <div class="planning-project-list-head"><h3>Existing calendars</h3><span id="planningCalendarCount"></span></div>
+          <div id="planningCalendarList" class="planning-project-list"></div>
+          <p class="planning-project-note">Projects without a calendar use all seven days as working days.</p>
         </section>
       </div>
       <div class="planning-modal" id="planningColumnsModal" hidden>
@@ -125,13 +251,17 @@ window.loadPlanningCalendar = function () {
   const content = $('#planningContent');
   const modal = $('#planningModal');
   const projectsModal = $('#planningProjectsModal');
+  const calendarsModal = $('#planningCalendarsModal');
   const columnsModal = $('#planningColumnsModal');
   let editingProjectId = null;
   const projectName = id => state.projects.find(p => String(p.id) === String(id))?.project_name || 'General / No Project';
   const filteredTasks = () => {
-    const project = $('#planningProjectFilter').value;
+    const selectedProjects = state.selectedProjectIds;
     const query = $('#planningSearch').value.trim().toLowerCase();
-    return state.tasks.filter(t => (!project || String(t.project_id || '') === project) && (!query || `${t.title} ${t.project_name || ''}`.toLowerCase().includes(query)));
+    return state.tasks.filter(t => {
+      const projectMatches = selectedProjects === null || (t.project_id != null && selectedProjects.has(String(t.project_id)));
+      return projectMatches && (!query || `${t.title} ${t.project_name || ''}`.toLowerCase().includes(query));
+    });
   };
 
   // Build a safe, stable parent/child order. Orphaned or cyclic references are
@@ -405,12 +535,132 @@ window.loadPlanningCalendar = function () {
       ['Total Tasks',tasks.length,'▤'],['Projects',state.projects.length,'▦'],['Completed',completed,'✓'],['Past Finish Date',overdue,'◷']
     ].map(([label,value,icon])=>`<article class="planning-kpi"><span class="planning-kpi-icon">${icon}</span><div><strong>${value}</strong><span>${label}</span></div></article>`).join('');
   }
+  let projectFilterDraft = new Set();
+  let projectFilterSearch = '';
+  function projectFilterSummary() {
+    const total = state.projects.length;
+    const selected = state.selectedProjectIds;
+    if (selected === null || selected.size === total) return 'All Projects';
+    if (selected.size === 0) return 'No Projects Selected';
+    if (selected.size === 1) return state.projects.find(p => selected.has(String(p.id)))?.project_name || '1 Project Selected';
+    return `${selected.size} Projects Selected`;
+  }
+  function renderProjectFilterOptions() {
+    const list = $('#planningProjectFilterOptions');
+    if (!list) return;
+    const query = projectFilterSearch.trim().toLowerCase();
+    const matches = state.projects.filter(p => !query || String(p.project_name || '').toLowerCase().includes(query));
+    list.innerHTML = matches.length ? matches.map(p => {
+      const id = String(p.id);
+      const checked = projectFilterDraft.has(id);
+      return `<label class="planning-project-filter-option"><input type="checkbox" data-project-filter-id="${esc(id)}" ${checked ? 'checked' : ''}><span>${esc(p.project_name)}</span></label>`;
+    }).join('') : '<div class="planning-project-filter-empty">No matching projects.</div>';
+    const total = state.projects.length;
+    $('#planningProjectFilterCount').textContent = `${projectFilterDraft.size} of ${total} selected`;
+    $('#planningProjectFilterDraftCount').textContent = projectFilterDraft.size === total ? 'All projects selected' : `${projectFilterDraft.size} of ${total} projects selected`;
+  }
+  function renderProjectFilter() {
+    $('#planningProjectFilterLabel').textContent = projectFilterSummary();
+    renderProjectFilterOptions();
+  }
+  function openProjectFilter() {
+    projectFilterDraft = state.selectedProjectIds === null ? new Set(state.projects.map(p => String(p.id))) : new Set(state.selectedProjectIds);
+    projectFilterSearch = '';
+    $('#planningProjectFilterSearch').value = '';
+    renderProjectFilterOptions();
+    $('#planningProjectFilterPanel').hidden = false;
+    $('#planningProjectFilterTrigger').setAttribute('aria-expanded', 'true');
+    $('#planningProjectFilterSearch').focus();
+  }
+  function closeProjectFilter() {
+    $('#planningProjectFilterPanel').hidden = true;
+    $('#planningProjectFilterTrigger').setAttribute('aria-expanded', 'false');
+  }
+  function renderProjectCalendarOptions(selected = '') {
+    const select = $('#planningProjectCalendar');
+    if (!select) return;
+    select.innerHTML = '<option value="">No Calendar — all 7 days are working</option>' +
+      state.calendars.map(calendar => `<option value="${esc(calendar.id)}">${esc(calendar.calendar_name)}</option>`).join('');
+    select.value = selected == null ? '' : String(selected);
+  }
+  function renderCalendarList() {
+    const list = $('#planningCalendarList');
+    if (!list) return;
+    $('#planningCalendarCount').textContent = `${state.calendars.length} calendar(s)`;
+    list.innerHTML = state.calendars.length ? state.calendars.map(calendar => `
+      <article class="planning-project-item">
+        <div class="planning-project-item-info"><strong>${esc(calendar.calendar_name)}</strong><span>${Number(calendar.project_count || 0)} assigned project(s)</span></div>
+        <div class="planning-project-item-actions">
+          <button type="button" class="planning-btn planning-btn-secondary" data-calendar-edit="${esc(calendar.id)}">Edit</button>
+          <button type="button" class="planning-btn planning-btn-danger" data-calendar-delete="${esc(calendar.id)}">Delete</button>
+        </div>
+      </article>`).join('') : '<div class="planning-empty">No calendars yet. Create a calendar above.</div>';
+    list.querySelectorAll('[data-calendar-edit]').forEach(button => button.addEventListener('click', () => editCalendar(button.dataset.calendarEdit)));
+    list.querySelectorAll('[data-calendar-delete]').forEach(button => button.addEventListener('click', () => deleteCalendar(button.dataset.calendarDelete)));
+  }
+  function resetCalendarForm() {
+    $('#planningCalendarForm').reset();
+    $('#planningCalendarId').value = '';
+    $('#planningCalendarMessage').textContent = '';
+    $('#planningSaveCalendar').textContent = '＋ Create Calendar';
+    $('#planningCancelCalendarEdit').hidden = true;
+    calendarsModal.querySelectorAll('.planning-calendar-day-row').forEach(row => {
+      const checkbox = row.querySelector('input[type="checkbox"]');
+      checkbox.checked = ['1','2','3','4','5'].includes(checkbox.value);
+      row.querySelectorAll('[data-time]').forEach(input => {
+        input.value = ({start_time:'08:30',break_start:'13:00',break_end:'14:00',end_time:'16:30'}[input.dataset.time]);
+        input.disabled = !checkbox.checked;
+      });
+    });
+  }
+  async function editCalendar(id) {
+    try {
+      const response = await fetch(`/api/planning-calendars/${encodeURIComponent(id)}`);
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to load calendar.');
+      const calendar = result.calendar;
+      $('#planningCalendarId').value = calendar.id;
+      $('#planningCalendarName').value = calendar.calendar_name || '';
+      $('#planningCalendarDescription').value = calendar.description || '';
+      calendarsModal.querySelectorAll('.planning-calendar-day-row').forEach(row => {
+        const day = Number(row.dataset.calendarDay);
+        const checkbox = row.querySelector('input[type="checkbox"]');
+        const schedule = (calendar.weekly_schedule || []).find(item => Number(item.day_of_week) === day) || {};
+        checkbox.checked = calendar.working_days.includes(day);
+        row.querySelectorAll('[data-time]').forEach(input => {
+          input.value = schedule[input.dataset.time] || ({start_time:'08:30',break_start:'13:00',break_end:'14:00',end_time:'16:30'}[input.dataset.time]);
+          input.disabled = !checkbox.checked;
+        });
+      });
+      $('#planningCalendarHolidays').value = (calendar.holidays || []).map(item => `${item.date} | ${item.name}`).join('\n');
+      $('#planningCalendarMessage').textContent = `Editing calendar — ${calendar.calendar_name}`;
+      $('#planningSaveCalendar').textContent = 'Save Changes';
+      $('#planningCancelCalendarEdit').hidden = false;
+      $('#planningCalendarName').focus();
+    } catch (error) { alert(error.message); }
+  }
+  async function deleteCalendar(id) {
+    const calendar = state.calendars.find(item => String(item.id) === String(id));
+    if (!calendar) return;
+    if (!confirm(`Delete calendar “${calendar.calendar_name}”? Assigned projects will switch to No Calendar (all 7 days working).`)) return;
+    try {
+      const response = await fetch(`/api/planning-calendars/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to delete calendar.');
+      await loadData();
+      renderCalendarList();
+    } catch (error) { alert(error.message); }
+  }
   function renderProjectOptions() {
-    const filter=$('#planningProjectFilter'), form=$('#planningProject');
-    const current=filter.value;
-    filter.innerHTML='<option value="">All Projects</option>'+state.projects.map(p=>`<option value="${esc(p.id)}">${esc(p.project_name)}</option>`).join('');
-    filter.value=current;
+    const form=$('#planningProject');
+    // Rebuilding the project options must not discard the user's current
+    // selection (for example, when dependencies trigger loadData()).
+    const selectedProjectId = form.value;
     form.innerHTML='<option value="">General / No Project</option>'+state.projects.map(p=>`<option value="${esc(p.id)}">${esc(p.project_name)}</option>`).join('');
+    const hasSelectedProject = [...form.options].some(option => option.value === selectedProjectId);
+    form.value = hasSelectedProject ? selectedProjectId : '';
+    renderProjectFilter();
+    renderProjectCalendarOptions($('#planningProjectCalendar')?.value || '');
     renderProjectManagementList();
   }
   function renderProjectManagementList() {
@@ -419,17 +669,17 @@ window.loadPlanningCalendar = function () {
     $('#planningProjectCount').textContent=`${state.projects.length} project(s)`;
     list.innerHTML=state.projects.length?state.projects.map(p=>{
       const count=Number(p.task_count||0);
-      return `<article class="planning-project-item"><div class="planning-project-item-info"><strong>${esc(p.project_name)}</strong><span>${count} task${count===1?'':'s'}</span></div><div class="planning-project-item-actions"><button type="button" class="planning-btn planning-btn-secondary planning-project-edit" data-project-edit="${esc(p.id)}">Edit</button><button type="button" class="planning-btn planning-btn-danger" data-project-delete="${esc(p.id)}" ${count>0?'disabled title="Project contains tasks"':''}>Delete</button></div></article>`;
+      return `<article class="planning-project-item"><div class="planning-project-item-info"><strong>${esc(p.project_name)}</strong><span>${count} task${count===1?'':'s'} · ${esc(p.calendar_name || 'No Calendar (7 working days)')}</span></div><div class="planning-project-item-actions"><button type="button" class="planning-btn planning-btn-secondary planning-project-edit" data-project-edit="${esc(p.id)}">Edit</button><button type="button" class="planning-btn planning-btn-danger" data-project-delete="${esc(p.id)}" ${count>0?'disabled title="Project contains tasks"':''}>Delete</button></div></article>`;
     }).join(''):'<div class="planning-empty">No projects yet. Add your first project above.</div>';
     list.querySelectorAll('[data-project-edit]').forEach(btn=>btn.addEventListener('click',()=>startProjectEdit(btn.dataset.projectEdit)));
     list.querySelectorAll('[data-project-delete]').forEach(btn=>btn.addEventListener('click',()=>deleteProject(btn.dataset.projectDelete)));
   }
   function openProjectsModal(){if(!isAdmin)return;resetProjectForm();projectsModal.hidden=false;}
   function closeProjectsModal(){projectsModal.hidden=true;resetProjectForm();}
-  function resetProjectForm(){editingProjectId=null;$('#planningProjectForm').reset();$('#planningProjectMessage').textContent='';$('#planningSaveProject').textContent='＋ Add Project';$('#planningCancelProjectEdit').hidden=true;}
+  function resetProjectForm(){editingProjectId=null;$('#planningProjectForm').reset();renderProjectCalendarOptions('');$('#planningProjectMessage').textContent='';$('#planningSaveProject').textContent='＋ Add Project';$('#planningCancelProjectEdit').hidden=true;}
   function startProjectEdit(id){
     const project=state.projects.find(p=>String(p.id)===String(id));if(!project)return;
-    editingProjectId=String(project.id);$('#planningProjectName').value=project.project_name;$('#planningProjectMessage').textContent='Editing project name';$('#planningSaveProject').textContent='Save Changes';$('#planningCancelProjectEdit').hidden=false;$('#planningProjectName').focus();
+    editingProjectId=String(project.id);$('#planningProjectName').value=project.project_name;renderProjectCalendarOptions(project.calendar_id);$('#planningProjectMessage').textContent='Editing project name';$('#planningSaveProject').textContent='Save Changes';$('#planningCancelProjectEdit').hidden=false;$('#planningProjectName').focus();
   }
   async function deleteProject(id){
     const project=state.projects.find(p=>String(p.id)===String(id));if(!project)return;
@@ -454,6 +704,7 @@ window.loadPlanningCalendar = function () {
   }
   const columnPreferenceKey = `luqtech_planning_columns_${window.currentUser?.id || window.userId || 'default'}`;
   const ganttColumnPreferenceKey = `luqtech_gantt_columns_${window.currentUser?.id || window.userId || 'default'}`;
+  const ganttColumnWidthPreferenceKey = `luqtech_gantt_column_widths_${window.currentUser?.id || window.userId || 'default'}`;
   const ganttBuiltinColumns = [
     { id:'start', label:'Start', width:104 },
     { id:'finish', label:'Finish', width:104 },
@@ -605,10 +856,81 @@ window.loadPlanningCalendar = function () {
       candidates.map(t => `<option value="${esc(t.id)}">${esc(t.title)} · ${esc(t.project_name || projectName(t.project_id))}</option>`).join('');
     const links = state.dependencies.filter(d => String(d.successor_task_id) === String(task.id));
     $('#planningDependencyList').innerHTML = links.length ? links.map(d => `
-      <div class="planning-dependency-item">
-        <span><strong>${esc(d.predecessor_title)}</strong><small>${esc(d.dependency_type)} ${Number(d.lag_days) > 0 ? '+' : ''}${Number(d.lag_days || 0)} days</small></span>
-        <button type="button" class="planning-dependency-remove" data-dependency-delete="${esc(d.id)}" aria-label="Remove dependency">×</button>
+      <div class="planning-dependency-item" data-dependency-item="${esc(d.id)}">
+        <div class="planning-dependency-details">
+          <strong>${esc(d.predecessor_title)}</strong>
+          <small>${esc(d.dependency_type)} · ${Number(d.lag_days) > 0 ? '+' : ''}${Number(d.lag_days || 0)} days</small>
+        </div>
+        <div class="planning-dependency-actions">
+          <button type="button" class="planning-dependency-edit" data-dependency-edit="${esc(d.id)}">Edit</button>
+          <button type="button" class="planning-dependency-remove" data-dependency-delete="${esc(d.id)}" aria-label="Remove dependency">×</button>
+        </div>
+        <div class="planning-dependency-edit-form" data-dependency-edit-form="${esc(d.id)}" hidden>
+          <label class="planning-field">Predecessor task
+            <select data-edit-predecessor="${esc(d.id)}">
+              ${candidates.map(t => `<option value="${esc(t.id)}" ${String(t.id) === String(d.predecessor_task_id) ? 'selected' : ''}>${esc(t.title)} · ${esc(t.project_name || projectName(t.project_id))}</option>`).join('')}
+            </select>
+          </label>
+          <div class="planning-form-grid">
+            <label class="planning-field">Relationship
+              <select data-edit-type="${esc(d.id)}">
+                <option value="FS" ${d.dependency_type === 'FS' ? 'selected' : ''}>FS — Finish to Start</option>
+                <option value="SS" ${d.dependency_type === 'SS' ? 'selected' : ''}>SS — Start to Start</option>
+                <option value="FF" ${d.dependency_type === 'FF' ? 'selected' : ''}>FF — Finish to Finish</option>
+                <option value="SF" ${d.dependency_type === 'SF' ? 'selected' : ''}>SF — Start to Finish</option>
+              </select>
+            </label>
+            <label class="planning-field">Lag / Lead (working days)
+              <input type="number" step="1" min="-3650" max="3650" value="${Number(d.lag_days || 0)}" data-edit-lag="${esc(d.id)}">
+            </label>
+          </div>
+          <div class="planning-dependency-edit-actions">
+            <button type="button" class="planning-btn planning-btn-secondary" data-dependency-cancel="${esc(d.id)}">Cancel</button>
+            <button type="button" class="planning-btn planning-btn-primary" data-dependency-save="${esc(d.id)}">Save</button>
+          </div>
+        </div>
       </div>`).join('') : '<div class="planning-dependency-empty">No predecessor linked.</div>';
+
+    editor.querySelectorAll('[data-dependency-edit]').forEach(btn => btn.addEventListener('click', () => {
+      const form = editor.querySelector(`[data-dependency-edit-form="${btn.dataset.dependencyEdit}"]`);
+      if (form) form.hidden = !form.hidden;
+    }));
+    editor.querySelectorAll('[data-dependency-cancel]').forEach(btn => btn.addEventListener('click', () => {
+      const form = editor.querySelector(`[data-dependency-edit-form="${btn.dataset.dependencyCancel}"]`);
+      if (form) form.hidden = true;
+    }));
+    editor.querySelectorAll('[data-dependency-save]').forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.dataset.dependencySave;
+      const predecessorId = editor.querySelector(`[data-edit-predecessor="${id}"]`)?.value;
+      const dependencyType = editor.querySelector(`[data-edit-type="${id}"]`)?.value;
+      const lagInput = editor.querySelector(`[data-edit-lag="${id}"]`);
+      const lagDays = Number(lagInput?.value);
+      if (!predecessorId) { alert('Choose a predecessor task.'); return; }
+      if (!Number.isInteger(lagDays) || lagDays < -3650 || lagDays > 3650) {
+        alert('Lag/Lead must be a whole number between -3650 and 3650 days.');
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const response = await fetch(`/api/planning-dependencies/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            predecessor_task_id: Number(predecessorId),
+            dependency_type: dependencyType,
+            lag_days: lagDays
+          })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || 'Unable to update dependency.');
+        await loadData();
+        const updatedTask = state.tasks.find(t => String(t.id) === String(state.selectedTaskId));
+        if (updatedTask) renderDependencyEditor(updatedTask);
+      } catch (error) {
+        alert(error.message);
+        btn.disabled = false;
+      }
+    }));
     editor.querySelectorAll('[data-dependency-delete]').forEach(btn => btn.addEventListener('click', async () => {
       try {
         const response = await fetch(`/api/planning-dependencies/${encodeURIComponent(btn.dataset.dependencyDelete)}`, { method: 'DELETE' });
@@ -788,7 +1110,48 @@ window.loadPlanningCalendar = function () {
     return `<svg class="planning-dependency-svg" width="${timelineWidth}" height="${totalHeight}" viewBox="0 0 ${timelineWidth} ${totalHeight}" aria-label="Task dependencies"><defs><marker id="planningDependencyArrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="#64748b"/></marker></defs>${paths}</svg>`;
   }
 
+  function ganttOffDayStyle(projectId, rangeStart, dayWidth) {
+    const project = state.projects.find(item => String(item.id) === String(projectId));
+    const calendarId = project?.calendar_id;
+    if (calendarId == null || calendarId === '') return '';
+    const calendar = state.calendarDetails[String(calendarId)];
+    if (!calendar) return '';
+
+    const workingDays = new Set((calendar.working_days || []).map(Number));
+    const offDayColour = 'rgba(100, 116, 139, .13)';
+    const weekStops = [];
+    // The repeating gradient begins at rangeStart, which is not guaranteed
+    // to be Sunday. Map each visible column back to its actual JS weekday
+    // (0 = Sunday ... 6 = Saturday) before deciding whether it is non-working.
+    const rangeStartWeekday = rangeStart.getDay();
+    for (let day = 0; day < 7; day++) {
+      const actualWeekday = (rangeStartWeekday + day) % 7;
+      const colour = workingDays.has(actualWeekday) ? 'transparent' : offDayColour;
+      weekStops.push(`${colour} ${day * dayWidth}px`, `${colour} ${(day + 1) * dayWidth}px`);
+    }
+    const weeklyPattern = `repeating-linear-gradient(to right, ${weekStops.join(', ')})`;
+
+    const holidayPositions = (calendar.holidays || []).map(item => {
+      const date = dateOnly(item.date);
+      return date ? Math.round((date - rangeStart) / 86400000) : -1;
+    }).filter(offset => offset >= 0);
+    const holidayStops = ['transparent 0px'];
+    let cursor = 0;
+    holidayPositions.sort((a, b) => a - b).forEach(offset => {
+      const left = offset * dayWidth;
+      const right = left + dayWidth;
+      if (left < cursor) return;
+      holidayStops.push(`transparent ${left}px`, `rgba(239, 68, 68, .17) ${left}px`, `rgba(239, 68, 68, .17) ${right}px`, `transparent ${right}px`);
+      cursor = right;
+    });
+    const holidayPattern = holidayPositions.length ? `linear-gradient(to right, ${holidayStops.join(', ')})` : 'none';
+    return `--gantt-week-pattern:${weeklyPattern};--gantt-holiday-pattern:${holidayPattern};`;
+  }
+
   function renderGantt(tasks) {
+    // Keep the column picker open when a visibility/order change triggers a re-render.
+    const columnPickerWasOpen = content.querySelector('.planning-gantt-column-picker')?.open || false;
+
     // A continuous 24-month canvas: 12 months before and after the current month.
     // The viewport scrolls by pixels/days; it never snaps to month boundaries.
     const rangeStart = new Date(today.getFullYear(), today.getMonth() - 12, 1);
@@ -797,9 +1160,15 @@ window.loadPlanningCalendar = function () {
     const dayWidth = 34;
     const timelineWidth = days * dayWidth;
     const leftCols = ganttColumns();
-    const taskNameWidth = 230;
-    const leftWidth = taskNameWidth + leftCols.reduce((sum, c) => sum + (c.width || 120), 0) + 1;
-    const leftGrid = `${taskNameWidth}px ${leftCols.map(c => `${c.width || 120}px`).join(' ')}`;
+    let ganttWidthPrefs = {};
+    try { ganttWidthPrefs = JSON.parse(localStorage.getItem(ganttColumnWidthPreferenceKey) || '{}') || {}; } catch (_) {}
+    let taskNameWidth = Math.max(180, Math.min(520, Number(ganttWidthPrefs.taskNameWidth) || 230));
+    const columnWidths = Object.fromEntries(leftCols.map(c => {
+      const savedWidth = Number(ganttWidthPrefs.columns?.[String(c.id)]);
+      return [String(c.id), Math.max(60, Math.min(320, Number.isFinite(savedWidth) && savedWidth > 0 ? savedWidth : (c.width || 120)))];
+    }));
+    const leftWidth = taskNameWidth + leftCols.reduce((sum, c) => sum + columnWidths[String(c.id)], 0) + 1;
+    const leftGrid = `${taskNameWidth}px ${leftCols.map(c => `${columnWidths[String(c.id)]}px`).join(' ')}`;
     const dayOffset = date => Math.round((date - rangeStart) / 86400000);
     const todayOffset = dayOffset(today);
 
@@ -833,6 +1202,8 @@ window.loadPlanningCalendar = function () {
       wbsRows: buildWbsRows(group.tasks)
     }));
     const groups = groupedArray.map(group => {
+      const projectId = group.tasks[0]?.project_id ?? null;
+      const offDayStyle = ganttOffDayStyle(projectId, rangeStart, dayWidth);
       const rows = group.wbsRows.map(({ task: t }) => {
         const dates = wbsSummaryDates(t);
         const a = dateOnly(dates.start), b = dateOnly(dates.end);
@@ -844,16 +1215,87 @@ window.loadPlanningCalendar = function () {
         const safeWidth = Math.max(8, Math.min(width, timelineWidth - safeLeft));
         const progress = taskProgress(t);
         const isSummary = state.tasks.some(child=>String(child.parent_task_id||'')===String(t.id));
-        return `<div class="planning-gantt-row" style="width:${timelineWidth}px;min-width:${timelineWidth}px"><div class="planning-gantt-bar ${isSummary?'planning-gantt-summary-bar':''}" data-task-id="${esc(t.id)}" aria-label="${esc(t.title)} · ${progress}% complete · ${fmt(dates.start)} – ${fmt(dates.end)}" title="${esc(t.title)} · ${progress}% complete · ${fmt(dates.start)} – ${fmt(dates.end)}" style="left:${safeLeft}px;width:${safeWidth}px;--task-colour:${esc(t.color || '#2f4f90')}"><span class="planning-gantt-progress-fill" style="width:${progress}%"></span><span class="planning-link-handle" title="Drag to link this task to a successor" aria-label="Create task dependency"></span></div></div>`;
+        return `<div class="planning-gantt-row" style="width:${timelineWidth}px;min-width:${timelineWidth}px;${offDayStyle}"><div class="planning-gantt-bar ${isSummary?'planning-gantt-summary-bar':''}" data-task-id="${esc(t.id)}" aria-label="${esc(t.title)} · ${progress}% complete · ${fmt(dates.start)} – ${fmt(dates.end)}" title="${esc(t.title)} · ${progress}% complete · ${fmt(dates.start)} – ${fmt(dates.end)}" style="left:${safeLeft}px;width:${safeWidth}px;--task-colour:${esc(t.color || '#2f4f90')}"><span class="planning-gantt-progress-fill" style="width:${progress}%"></span><span class="planning-link-handle" title="Drag to link this task to a successor" aria-label="Create task dependency"></span></div></div>`;
       }).join('');
-      return `<div class="planning-gantt-group"><div class="planning-gantt-group-label">▾ ${esc(group.name)} <span>${group.tasks.length}</span></div><div class="planning-gantt-track" style="width:${timelineWidth}px"></div></div>${rows}`;
+      return `<div class="planning-gantt-group"><div class="planning-gantt-group-label">▾ ${esc(group.name)} <span>${group.tasks.length}</span></div><div class="planning-gantt-track" style="width:${timelineWidth}px;${offDayStyle}"></div></div>${rows}`;
     }).join('');
 
     const ganttColumnOptions = [...ganttBuiltinColumns, ...state.customColumns.map(c => ({ id:String(c.id), label:c.name, width:140, custom:true }))];
     const columnPicker = `<details class="planning-gantt-column-picker"><summary>▤ Columns</summary><div class="planning-gantt-column-menu"><strong>Show / hide and arrange</strong>${ganttColumnOptions.map(c => { const id=String(c.id); const index=state.visibleGanttColumns.indexOf(id); return `<div class="planning-gantt-column-option"><label><input type="checkbox" data-gantt-column="${esc(id)}" ${index>=0?'checked':''}> ${esc(c.label)}</label><span><button type="button" data-gantt-move="up" data-gantt-id="${esc(id)}" ${index<=0?'disabled':''} aria-label="Move ${esc(c.label)} up">↑</button><button type="button" data-gantt-move="down" data-gantt-id="${esc(id)}" ${index<0||index===state.visibleGanttColumns.length-1?'disabled':''} aria-label="Move ${esc(c.label)} down">↓</button></span></div>`; }).join('')}<small>Task Name is always visible for WBS.</small></div></details>`;
-    const leftHeader = `<div class="planning-gantt-corner" style="grid-template-columns:${leftGrid}"><span class="planning-gantt-name-heading">PROJECT / TASK</span>${leftCols.map(c=>`<span class="planning-gantt-column-heading" data-gantt-header-id="${esc(c.id)}" title="Hold and drag to reorder">${esc(c.label || c.name)}</span>`).join('')}</div>`;
+    const leftHeader = `<div class="planning-gantt-corner" style="grid-template-columns:${leftGrid}"><span class="planning-gantt-name-heading"><span class="planning-gantt-heading-label">PROJECT / TASK</span><i class="planning-gantt-resize-handle" data-gantt-resize-id="__task" title="Drag to resize Task column" aria-label="Resize Task column"></i></span>${leftCols.map(c=>`<span class="planning-gantt-column-heading" data-gantt-header-id="${esc(c.id)}" title="Hold and drag to reorder"><span class="planning-gantt-heading-label">${esc(c.label || c.name)}</span><i class="planning-gantt-resize-handle" data-gantt-resize-id="${esc(c.id)}" title="Drag to resize ${esc(c.label || c.name)} column" aria-label="Resize ${esc(c.label || c.name)} column"></i></span>`).join('')}</div>`;
     const leftGroups = groupedArray.map(g => { const groupKey = g.key; return `<div class="planning-gantt-left-group" style="grid-template-columns:${leftGrid}"><span>▾ ${esc(g.name)} <small>${g.wbsRows.length}</small></span>${leftCols.map(()=>'<span></span>').join('')}</div>${g.wbsRows.map(({task:t,depth,hasChildren}) => `<div class="planning-gantt-left-task ${hasChildren?'is-wbs-summary':''} ${state.selectedWbsIds.has(String(t.id))?'is-wbs-selected':''}" style="grid-template-columns:${leftGrid}" draggable="${isAdmin ? 'true' : 'false'}" data-task-id="${esc(t.id)}" data-project-key="${esc(groupKey)}" title="${isAdmin ? 'Drag to reorder · Click to edit' : `Edit ${esc(t.title)}`}"><span class="planning-gantt-task-name"><span class="planning-wbs-indent" style="--wbs-depth:${depth}"></span>${hasChildren?`<button type="button" class="planning-wbs-toggle" data-wbs-toggle="${esc(t.id)}" aria-label="Collapse or expand">${state.collapsedWbs.has(String(t.id))?'▶':'▼'}</button>`:'<span class="planning-wbs-toggle-placeholder"></span>'}<span class="planning-reorder-grip" aria-hidden="true">⠿</span><span class="planning-task-label">${esc(t.title)}</span></span>${leftCols.map(c=>`<span class="planning-gantt-data-cell">${ganttCellValue(t,c)}</span>`).join('')}</div>`).join('')}`; }).join('');
     content.innerHTML = `<div class="planning-panel"><div class="planning-panel-head"><div><h2>Master Gantt</h2><p>Company-wide schedule · ${visibleTasks.length} task(s) in timeline</p></div><div class="planning-gantt-nav">${columnPicker}<button type="button" id="planningPrevMonth" aria-label="Scroll earlier">‹</button><strong id="planningTimelineLabel">${today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong><button type="button" id="planningNextMonth" aria-label="Scroll later">›</button><button type="button" id="planningToday">Today</button></div></div><div class="planning-gantt-scroll" id="planningGanttScroll"><div class="planning-gantt-layout"><div class="planning-gantt-left" style="width:${leftWidth}px;flex-basis:${leftWidth}px">${leftHeader}${leftGroups}</div><div class="planning-gantt-right" style="width:${timelineWidth}px"><div class="planning-gantt-months" style="width:${timelineWidth}px">${monthHeaders.join('')}</div><div class="planning-gantt-days" style="width:${timelineWidth}px">${dayHeaders}</div><div class="planning-gantt-body" style="width:${timelineWidth}px">${groups}${dependencySvg(visibleTasks, groupedArray, timelineWidth, dayWidth, rangeStart)}<div class="planning-gantt-today" style="left:${todayOffset * dayWidth}px"><span>Today</span></div></div></div></div></div>${visibleTasks.length ? '' : '<div class="planning-empty">No tasks in this timeline or filter. Use the arrows or drag the timeline to browse dates.</div>'}</div>`;
+    const renderedColumnPicker = content.querySelector('.planning-gantt-column-picker');
+    if (renderedColumnPicker && columnPickerWasOpen) renderedColumnPicker.open = true;
+
+    // Resize the Task Name and every visible Gantt information column.
+    // Widths are stored per user and applied to every aligned row in the left pane.
+    const ganttLeftPane = content.querySelector('.planning-gantt-left');
+    const ganttResizeHandles = content.querySelectorAll('[data-gantt-resize-id]');
+    let activeGanttResize = null;
+    const currentGanttWidths = () => ({
+      taskNameWidth,
+      columns: { ...columnWidths }
+    });
+    const applyGanttColumnWidths = () => {
+      const grid = `${taskNameWidth}px ${leftCols.map(c => `${columnWidths[String(c.id)]}px`).join(' ')}`;
+      content.querySelectorAll('.planning-gantt-corner,.planning-gantt-left-group,.planning-gantt-left-task').forEach(row => {
+        row.style.gridTemplateColumns = grid;
+      });
+      if (ganttLeftPane) {
+        const width = taskNameWidth + leftCols.reduce((sum, c) => sum + columnWidths[String(c.id)], 0) + 1;
+        ganttLeftPane.style.width = `${width}px`;
+        ganttLeftPane.style.flexBasis = `${width}px`;
+      }
+    };
+    const finishGanttResize = (event) => {
+      if (!activeGanttResize || (event && event.pointerId !== activeGanttResize.pointerId)) return;
+      window.removeEventListener('pointermove', moveGanttResize);
+      window.removeEventListener('pointerup', finishGanttResize);
+      window.removeEventListener('pointercancel', cancelGanttResize);
+      if (activeGanttResize.handle) activeGanttResize.handle.classList.remove('is-resizing');
+      activeGanttResize = null;
+      try { localStorage.setItem(ganttColumnWidthPreferenceKey, JSON.stringify(currentGanttWidths())); } catch (_) {}
+    };
+    const cancelGanttResize = (event) => {
+      if (!activeGanttResize || (event && event.pointerId !== activeGanttResize.pointerId)) return;
+      const drag = activeGanttResize;
+      if (drag.id === '__task') taskNameWidth = drag.startWidth;
+      else columnWidths[drag.id] = drag.startWidth;
+      applyGanttColumnWidths();
+      finishGanttResize(event);
+    };
+    const moveGanttResize = (event) => {
+      if (!activeGanttResize || event.pointerId !== activeGanttResize.pointerId) return;
+      event.preventDefault();
+      const drag = activeGanttResize;
+      const min = drag.id === '__task' ? 180 : 60;
+      const max = drag.id === '__task' ? 520 : 320;
+      const width = Math.max(min, Math.min(max, Math.round(drag.startWidth + event.clientX - drag.startX)));
+      if (drag.id === '__task') taskNameWidth = width;
+      else columnWidths[drag.id] = width;
+      applyGanttColumnWidths();
+    };
+    ganttResizeHandles.forEach(handle => {
+      handle.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const id = String(handle.dataset.ganttResizeId);
+        activeGanttResize = {
+          id,
+          handle,
+          startX: event.clientX,
+          startWidth: id === '__task' ? taskNameWidth : columnWidths[id],
+          pointerId: event.pointerId
+        };
+        handle.classList.add('is-resizing');
+        window.addEventListener('pointermove', moveGanttResize, { passive: false });
+        window.addEventListener('pointerup', finishGanttResize);
+        window.addEventListener('pointercancel', cancelGanttResize);
+      });
+    });
+
     content.querySelectorAll('[data-gantt-column]').forEach(input => input.addEventListener('change', () => {
       const id = String(input.dataset.ganttColumn);
       if (input.checked && !state.visibleGanttColumns.includes(id)) state.visibleGanttColumns.push(id);
@@ -1288,12 +1730,51 @@ window.loadPlanningCalendar = function () {
         <div id="planningCalendar"></div>
       </div>`;
 
+    // The Calendar view combines tasks from one or more projects, while each
+    // project may use a different working calendar. Shade a date as an off day
+    // only when every project represented by the current task filter treats it
+    // as non-working. This avoids marking a date as an off day when another
+    // displayed project is scheduled to work on that date.
+    const calendarProjectIds = [...new Set(calendarTasks
+      .map(task => task.project_id == null ? null : String(task.project_id)))];
+    const projectCalendars = calendarProjectIds.map(projectId => {
+      if (projectId == null) return null;
+      const project = state.projects.find(item => String(item.id) === projectId);
+      const calendarId = project?.calendar_id;
+      return calendarId == null || calendarId === ''
+        ? null
+        : state.calendarDetails[String(calendarId)] || null;
+    });
+
     const calendar = new FullCalendar.Calendar($('#planningCalendar'), {
       initialView:'dayGridMonth',
       locale:'ms',
       height:'auto',
       headerToolbar:{left:'prev,next today',center:'title',right:'dayGridMonth,timeGridWeek,listMonth'},
       events: calendarEvents,
+      // Use the class-name hook rather than mutating cells only at mount time.
+      // FullCalendar can reuse day-cell DOM nodes while navigating between months;
+      // a mount-only class can therefore remain on the wrong date or fail to update.
+      dayCellClassNames: arg => {
+        if (!projectCalendars.length) return [];
+        const dateKey = iso(arg.date);
+        const dayStatuses = projectCalendars.map(projectCalendar => {
+          // Projects without an assigned calendar use all seven days as working.
+          if (!projectCalendar) return 'working';
+          if ((projectCalendar.holidays || []).some(holiday => String(holiday.date).slice(0, 10) === dateKey)) return 'holiday';
+          const workingDays = new Set((projectCalendar.working_days || []).map(Number));
+          return workingDays.has(arg.date.getDay()) ? 'working' : 'offday';
+        });
+
+        if (dayStatuses.every(status => status === 'holiday')) return ['planning-calendar-holiday'];
+        if (dayStatuses.every(status => status !== 'working')) return ['planning-calendar-offday'];
+        return [];
+      },
+      dayCellDidMount: arg => {
+        // Keep the explanatory tooltip, but let dayCellClassNames own styling.
+        if (arg.el.classList.contains('planning-calendar-holiday')) arg.el.title = 'Public / company holiday';
+        else if (arg.el.classList.contains('planning-calendar-offday')) arg.el.title = 'Non-working day for all displayed projects';
+      },
       eventClick: info => openTask(info.event.id)
     });
     calendar.render();
@@ -1451,31 +1932,35 @@ window.loadPlanningCalendar = function () {
     $('#planningTaskName').value=task.title||'';
     $('#planningStart').value=String(task.start||'').slice(0,10);
     $('#planningEnd').value=String(task.end||'').slice(0,10);
+    $('#planningStartTime').value=task.start_time||'08:30'; $('#planningEndTime').value=task.end_time||'16:30';
+    $('#planningDurationUnit').value=task.duration_unit||'days'; $('#planningDuration').value=task.duration_value||dayDiff(task.start,task.end)||1;
     $('#planningColor').value=task.color||'#2f4f90';
     $('#planningSchedulingMode').value=task.scheduling_mode==='auto'?'auto':'manual';
     $('#planningProgressEditor').hidden = isSummary;
     if (!isSummary) setProgressControls(taskProgress(task));
     setSummaryEditorMode(isSummary, task);
+    renderWorkingDayOverrides(task.working_day_overrides || []);
     if (!isSummary) updateDuration();
+    $('#planningWorkingOverrideSection').hidden = isSummary;
     $('#planningFormMessage').textContent='';
     modal.hidden=false;
     if (!isSummary) renderDependencyEditor(task);
   }
-  function updateDuration(){ $('#planningDuration').value=dayDiff($('#planningStart').value,$('#planningEnd').value)||''; }
+  function updateDuration(){ recalculateDurationFromFinish(); }
   function closeModal(){
-    modal.hidden=true;state.selectedTaskId=null;$('#planningTaskForm').reset();
+    modal.hidden=true;state.selectedTaskId=null;state.workingDayOverrides=[];$('#planningTaskForm').reset();
     $('#planningDeleteTask').hidden = true;
     $('#planningDeleteTask').disabled = false;
     $('#planningDeleteTask').textContent = '🗑 Delete Task';
     $('#planningColor').value='#2f4f90';$('#planningSchedulingMode').value='manual';
-    $('#planningDependencyEditor').hidden=true;$('#planningWbsSummaryNotice').hidden=true;$('#planningProgressEditor').hidden=true;setProgressControls(0);
+    $('#planningDependencyEditor').hidden=true;$('#planningWbsSummaryNotice').hidden=true;$('#planningProgressEditor').hidden=true;$('#planningWorkingOverrideSection').hidden=false;renderWorkingDayOverrides([]);setProgressControls(0);
     ['planningDateFields','planningDurationField','planningSchedulingModeField'].forEach(id=>{const el=$('#'+id);if(el)el.hidden=false;});
-    $('#planningStart').disabled=false;$('#planningEnd').disabled=false;
+    $('#planningStart').disabled=false;$('#planningEnd').disabled=false;$('#planningStartTime').disabled=false;$('#planningEndTime').disabled=false;
     $('#planningStart').required=true;$('#planningEnd').required=true;
-    $('#planningDuration').disabled=false;$('#planningSchedulingMode').disabled=false;
-    $('#planningModalTitle').textContent='New Task';updateDuration();
+    $('#planningDuration').disabled=false;$('#planningDurationUnit').disabled=false;$('#planningSchedulingMode').disabled=false;
+    $('#planningModalTitle').textContent='New Task';$('#planningStartTime').value='08:30';$('#planningEndTime').value='16:30';$('#planningDuration').value='1';$('#planningDurationUnit').value='days';updateDuration();
   }
-  function openNewTask(){if(!isAdmin)return;closeModal();renderParentTaskOptions();modal.hidden=false;}
+  function openNewTask(){if(!isAdmin)return;closeModal();renderWorkingDayOverrides([]);$('#planningWorkingOverrideSection').hidden=false;const d=new Date();$('#planningStart').value=fmtDateInput(d);$('#planningEnd').value=fmtDateInput(d);recalculateFinishFromDuration();renderParentTaskOptions();modal.hidden=false;}
   function setProgressControls(value) {
     const progress = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
     const slider = $('#planningProgressSlider'), number = $('#planningProgressNumber');
@@ -1489,18 +1974,31 @@ window.loadPlanningCalendar = function () {
   async function loadData(){
     content.innerHTML='<div class="planning-loading">Loading master planning...</div>';
     try{
-      const [taskRes,projectRes,dependencyRes]=await Promise.all([fetch('/api/planning-tasks'),fetch('/api/planning-projects'),fetch('/api/planning-dependencies')]);
+      const [taskRes,projectRes,dependencyRes,calendarRes]=await Promise.all([fetch('/api/planning-tasks'),fetch('/api/planning-projects'),fetch('/api/planning-dependencies'),fetch('/api/planning-calendars')]);
       if(!taskRes.ok||!projectRes.ok)throw new Error('Unable to load planning data.');
-      const [taskData,projectData,dependencyData]=await Promise.all([taskRes.json(),projectRes.json(),dependencyRes.json()]);
+      const [taskData,projectData,dependencyData,calendarData]=await Promise.all([taskRes.json(),projectRes.json(),dependencyRes.json(),calendarRes.json()]);
       if(!taskData.success)throw new Error(taskData.message||'Unable to load tasks.');
-      state.tasks=taskData.tasks||[];state.projects=projectData.success?(projectData.projects||[]):[];
+      state.tasks=taskData.tasks||[];state.projects=projectData.success?(projectData.projects||[]):[];state.calendars=calendarData.success?(calendarData.calendars||[]):[];
+      state.calendarDetails = {};
+      await Promise.all(state.calendars.map(async calendar => {
+        try {
+          const detailResponse = await fetch(`/api/planning-calendars/${encodeURIComponent(calendar.id)}`);
+          const detailData = await detailResponse.json();
+          if (detailResponse.ok && detailData.success && detailData.calendar) {
+            state.calendarDetails[String(calendar.id)] = detailData.calendar;
+          }
+        } catch (detailError) {
+          console.warn(`Unable to load working-day details for calendar ${calendar.id}:`, detailError);
+        }
+      }));
+      if (state.selectedProjectIds !== null) state.selectedProjectIds = new Set([...state.selectedProjectIds].filter(id => state.projects.some(p => String(p.id) === id)));
       state.dependencies=dependencyData.success?(dependencyData.dependencies||[]):[];
       await loadCustomColumns(); await loadCustomValues();
       if (state.selectedTaskId) {
         const selected = state.tasks.find(t => String(t.id) === String(state.selectedTaskId));
         if (selected) renderParentTaskOptions(selected.id, selected.parent_task_id);
       }
-      renderProjectOptions();renderKpis();renderView();
+      renderProjectOptions();renderCalendarList();renderKpis();renderView();
     }catch(error){console.error('Master Planning load error:',error);content.innerHTML=`<div class="planning-error">${esc(error.message)} <button type="button" id="planningRetry">Try again</button></div>`;$('#planningRetry').onclick=loadData;}
   }
 
@@ -1515,9 +2013,71 @@ window.loadPlanningCalendar = function () {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeWbsContextMenu(); });
 
   root.querySelectorAll('[data-view]').forEach(btn=>btn.addEventListener('click',()=>setView(btn.dataset.view)));
-  $('#planningProjectFilter').addEventListener('change',renderView);$('#planningSearch').addEventListener('input',renderView);
+  $('#planningProjectFilterTrigger').addEventListener('click', () => {
+    if ($('#planningProjectFilterPanel').hidden) openProjectFilter(); else closeProjectFilter();
+  });
+  $('#planningProjectFilterOptions').addEventListener('change', event => {
+    const checkbox = event.target.closest('[data-project-filter-id]');
+    if (!checkbox) return;
+    const id = String(checkbox.dataset.projectFilterId);
+    if (checkbox.checked) projectFilterDraft.add(id); else projectFilterDraft.delete(id);
+    renderProjectFilterOptions();
+  });
+  $('#planningProjectFilterSearch').addEventListener('input', event => {
+    projectFilterSearch = event.target.value;
+    renderProjectFilterOptions();
+    const search = $('#planningProjectFilterSearch');
+    search.focus(); search.setSelectionRange(search.value.length, search.value.length);
+  });
+  $('#planningProjectSelectAll').addEventListener('click', () => {
+    projectFilterDraft = new Set(state.projects.map(p => String(p.id)));
+    renderProjectFilterOptions();
+  });
+  $('#planningProjectClearAll').addEventListener('click', () => {
+    projectFilterDraft.clear();
+    renderProjectFilterOptions();
+  });
+  $('#planningProjectFilterApply').addEventListener('click', () => {
+    state.selectedProjectIds = projectFilterDraft.size === state.projects.length ? null : new Set(projectFilterDraft);
+    closeProjectFilter();
+    renderProjectFilter();
+    renderView();
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#planningProjectFilterWrap')) closeProjectFilter();
+  });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeProjectFilter(); });
+  $('#planningSearch').addEventListener('input',renderView);
   $('#planningRefresh').addEventListener('click',loadData);$('#planningAddTask')?.addEventListener('click',openNewTask);
   $('#planningManageProjects')?.addEventListener('click',openProjectsModal);
+  $('#planningManageCalendars')?.addEventListener('click', () => { resetCalendarForm(); renderCalendarList(); calendarsModal.hidden = false; });
+  calendarsModal.querySelectorAll('[data-close-calendars]').forEach(el => el.addEventListener('click', () => { calendarsModal.hidden = true; resetCalendarForm(); }));
+  $('#planningCancelCalendarEdit').addEventListener('click', resetCalendarForm);
+  calendarsModal.querySelectorAll('.planning-calendar-day-row input[type="checkbox"]').forEach(checkbox => checkbox.addEventListener('change', () => {
+    checkbox.closest('.planning-calendar-day-row').querySelectorAll('[data-time]').forEach(input => { input.disabled = !checkbox.checked; });
+  }));
+  $('#planningCalendarForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const calendarId = $('#planningCalendarId').value;
+    const dayRows = [...calendarsModal.querySelectorAll('.planning-calendar-day-row')];
+    const working_days = dayRows.filter(row => row.querySelector('input[type="checkbox"]').checked).map(row => Number(row.dataset.calendarDay));
+    const weekly_schedule = dayRows.filter(row => row.querySelector('input[type="checkbox"]').checked).map(row => {
+      const values = Object.fromEntries([...row.querySelectorAll('[data-time]')].map(input => [input.dataset.time, input.value]));
+      return { day_of_week: Number(row.dataset.calendarDay), ...values };
+    });
+    const holidays = $('#planningCalendarHolidays').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+      const parts = line.split('|'); return { date: (parts.shift() || '').trim(), name: parts.join('|').trim() };
+    });
+    const payload = { calendar_name: $('#planningCalendarName').value.trim(), description: $('#planningCalendarDescription').value.trim(), working_days, weekly_schedule, holidays };
+    if (!working_days.length) { $('#planningCalendarMessage').textContent = 'Select at least one working day.'; return; }
+    try {
+      const response = await fetch(calendarId ? `/api/planning-calendars/${encodeURIComponent(calendarId)}` : '/api/planning-calendars', { method: calendarId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to save calendar.');
+      resetCalendarForm(); await loadData(); renderCalendarList();
+      $('#planningCalendarMessage').textContent = result.message || 'Calendar saved.';
+    } catch (error) { $('#planningCalendarMessage').textContent = error.message; }
+  });
   $('#planningManageColumns')?.addEventListener('click', () => { renderColumnManager(); columnsModal.hidden = false; });
   columnsModal.querySelectorAll('[data-close-columns]').forEach(el => el.addEventListener('click', () => { columnsModal.hidden = true; }));
   $('#planningColumnType').addEventListener('change', () => { $('#planningColumnOptionsField').hidden = $('#planningColumnType').value !== 'dropdown'; });
@@ -1549,11 +2109,11 @@ window.loadPlanningCalendar = function () {
   $('#planningProjectForm').addEventListener('submit',async event=>{
     event.preventDefault();const project_name=$('#planningProjectName').value.trim();if(!project_name){$('#planningProjectMessage').textContent='Please enter a project name.';return;}
     const editing=Boolean(editingProjectId);const url=editing?`/api/planning-projects/${encodeURIComponent(editingProjectId)}`:'/api/planning-projects';
-    try{const response=await fetch(url,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project_name})});const result=await response.json();if(!response.ok||!result.success)throw new Error(result.message||'Unable to save project.');resetProjectForm();await loadData();}
+    try{const response=await fetch(url,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project_name,calendar_id:$('#planningProjectCalendar').value||null})});const result=await response.json();if(!response.ok||!result.success)throw new Error(result.message||'Unable to save project.');resetProjectForm();await loadData();}
     catch(error){$('#planningProjectMessage').textContent=error.message;}
   });
   modal.querySelectorAll('[data-close-modal]').forEach(el=>el.addEventListener('click',closeModal));
-  $('#planningStart').addEventListener('change',updateDuration);$('#planningEnd').addEventListener('change',updateDuration);
+  $('#planningStart').addEventListener('change',recalculateFinishFromDuration);$('#planningStartTime').addEventListener('change',recalculateFinishFromDuration);$('#planningDuration').addEventListener('input',recalculateFinishFromDuration);$('#planningDurationUnit').addEventListener('change',recalculateFinishFromDuration);$('#planningProject').addEventListener('change',recalculateFinishFromDuration);$('#planningEnd').addEventListener('change',updateDuration);$('#planningEndTime').addEventListener('change',updateDuration);
   $('#planningProgressSlider').addEventListener('input', () => setProgressControls($('#planningProgressSlider').value));
   $('#planningProgressNumber').addEventListener('input', () => {
     const raw = $('#planningProgressNumber').value;
@@ -1561,6 +2121,14 @@ window.loadPlanningCalendar = function () {
     setProgressControls(raw);
   });
   $('#planningAddDependency').addEventListener('click', addDependencyForSelectedTask);
+  $('#planningAddWorkingOverride').addEventListener('click', () => {
+    const date = $('#planningWorkingOverrideDate').value;
+    if (!date) { $('#planningFormMessage').textContent = 'Please select a date first.'; return; }
+    if (!state.workingDayOverrides.includes(date)) renderWorkingDayOverrides([...state.workingDayOverrides, date]);
+    $('#planningWorkingOverrideDate').value = '';
+    $('#planningFormMessage').textContent = '';
+    recalculateFinishFromDuration();
+  });
   $('#planningDeleteTask').addEventListener('click', deleteSelectedTask);
   $('#planningTaskForm').addEventListener('submit',async event=>{
     event.preventDefault();
@@ -1571,7 +2139,8 @@ window.loadPlanningCalendar = function () {
     const start = isSummary ? String(summaryDates.start || '').slice(0,10) : $('#planningStart').value;
     const end = isSummary ? String(summaryDates.end || '').slice(0,10) : $('#planningEnd').value;
     if(!title||!start||!end||end<start){$('#planningFormMessage').textContent='Please enter a task name and a valid date range.';return;}
-    const payload={title,start,end,color:$('#planningColor').value,project_id:$('#planningProject').value||null,scheduling_mode:isSummary?'manual':$('#planningSchedulingMode').value,parent_task_id:$('#planningParentTask').value||null,progress:isSummary?undefined:Number($('#planningProgressNumber').value||0)};
+    const start_time=isSummary?'08:30':$('#planningStartTime').value; const end_time=isSummary?'16:30':$('#planningEndTime').value; const duration_value=isSummary?dayDiff(start,end):Number($('#planningDuration').value); const duration_unit=isSummary?'days':$('#planningDurationUnit').value;
+    const payload={title,start,end,start_time,end_time,duration_value,duration_unit,color:$('#planningColor').value,project_id:$('#planningProject').value||null,scheduling_mode:isSummary?'manual':$('#planningSchedulingMode').value,parent_task_id:$('#planningParentTask').value||null,progress:isSummary?undefined:Number($('#planningProgressNumber').value||0),working_day_overrides:isSummary?[]:currentWorkingDayOverrides()};
     const editing=Boolean(state.selectedTaskId);const url=editing?`/api/planning-tasks/${encodeURIComponent(state.selectedTaskId)}`:'/api/planning-tasks';
     try{const response=await fetch(url,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await response.json();if(!response.ok||!result.success)throw new Error(result.message||'Unable to save task.');closeModal();await loadData();}
     catch(error){$('#planningFormMessage').textContent=error.message;}

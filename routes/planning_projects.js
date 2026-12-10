@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../db/db');
+const { getDurationSnapshot, rescheduleCompanyTasks } = require('../utils/planning_scheduler');
 
 function requireCompanyAdmin(req, res) {
   const user = req.user;
@@ -24,9 +25,10 @@ router.get('/', async (req, res) => {
 
   try {
     const [rows] = await pool.query(
-      `SELECT p.id, p.project_name, p.created_at,
+      `SELECT p.id, p.project_name, p.calendar_id, c.calendar_name, p.created_at,
               (SELECT COUNT(*) FROM planning_tasks t WHERE t.project_id = p.id AND t.company_id = p.company_id) AS task_count
        FROM planning_projects p
+       LEFT JOIN planning_calendars c ON c.id = p.calendar_id AND c.company_id = p.company_id
        WHERE p.company_id = ?
        ORDER BY p.created_at DESC, p.id DESC`,
       [user.company_id]
@@ -43,15 +45,21 @@ router.post('/', async (req, res) => {
   const user = requireCompanyAdmin(req, res);
   if (!user) return;
   const projectName = String(req.body.project_name || '').trim();
+  const calendarId = req.body.calendar_id == null || req.body.calendar_id === '' ? null : Number(req.body.calendar_id);
+  if (calendarId !== null && (!Number.isSafeInteger(calendarId) || calendarId <= 0)) return res.status(400).json({ success: false, message: 'Invalid calendar.' });
   if (!projectName) return res.status(400).json({ success: false, message: 'Project name is required.' });
   if (projectName.length > 180) return res.status(400).json({ success: false, message: 'Project name must be 180 characters or fewer.' });
 
   try {
+    if (calendarId !== null) {
+      const [calendarRows] = await pool.query('SELECT id FROM planning_calendars WHERE id = ? AND company_id = ?', [calendarId, user.company_id]);
+      if (!calendarRows.length) return res.status(400).json({ success: false, message: 'Selected calendar does not belong to your company.' });
+    }
     const [result] = await pool.query(
-      'INSERT INTO planning_projects (project_name, company_id, created_by) VALUES (?, ?, ?)',
-      [projectName, user.company_id, user.id]
+      'INSERT INTO planning_projects (project_name, calendar_id, company_id, created_by) VALUES (?, ?, ?, ?)',
+      [projectName, calendarId, user.company_id, user.id]
     );
-    return res.status(201).json({ success: true, project: { id: result.insertId, project_name: projectName, task_count: 0 } });
+    return res.status(201).json({ success: true, project: { id: result.insertId, project_name: projectName, calendar_id: calendarId, task_count: 0 } });
   } catch (err) {
     console.error('POST /api/planning-projects error:', err);
     return res.status(500).json({ success: false, message: 'Unable to create project.' });
@@ -64,20 +72,62 @@ router.patch('/:id', async (req, res) => {
   if (!user) return;
   const projectId = Number(req.params.id);
   const projectName = String(req.body.project_name || '').trim();
+  const hasCalendarUpdate = Object.prototype.hasOwnProperty.call(req.body, 'calendar_id');
+  const calendarId = !hasCalendarUpdate || req.body.calendar_id == null || req.body.calendar_id === ''
+    ? (hasCalendarUpdate ? null : undefined) : Number(req.body.calendar_id);
   if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ success: false, message: 'Invalid project ID.' });
   if (!projectName) return res.status(400).json({ success: false, message: 'Project name is required.' });
   if (projectName.length > 180) return res.status(400).json({ success: false, message: 'Project name must be 180 characters or fewer.' });
+  if (calendarId !== undefined && calendarId !== null && (!Number.isSafeInteger(calendarId) || calendarId <= 0)) {
+    return res.status(400).json({ success: false, message: 'Invalid calendar.' });
+  }
 
+  let connection;
   try {
-    const [result] = await pool.query(
-      'UPDATE planning_projects SET project_name = ? WHERE id = ? AND company_id = ?',
-      [projectName, projectId, user.company_id]
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [projects] = await connection.query(
+      'SELECT id, calendar_id FROM planning_projects WHERE id = ? AND company_id = ? FOR UPDATE',
+      [projectId, user.company_id]
     );
-    if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Project not found.' });
-    return res.json({ success: true, project: { id: projectId, project_name: projectName } });
+    if (!projects.length) {
+      await connection.rollback();
+      return res.status(404).json({ success: false, message: 'Project not found.' });
+    }
+    if (calendarId !== undefined && calendarId !== null) {
+      const [calendarRows] = await connection.query(
+        'SELECT id FROM planning_calendars WHERE id = ? AND company_id = ?',
+        [calendarId, user.company_id]
+      );
+      if (!calendarRows.length) {
+        await connection.rollback();
+        return res.status(400).json({ success: false, message: 'Selected calendar does not belong to your company.' });
+      }
+    }
+    let durationSnapshot = new Map();
+    if (calendarId !== undefined && String(projects[0].calendar_id || '') !== String(calendarId || '')) {
+      durationSnapshot = await getDurationSnapshot(connection, user.company_id, [projectId]);
+    }
+    if (calendarId === undefined) {
+      await connection.query(
+        'UPDATE planning_projects SET project_name = ? WHERE id = ? AND company_id = ?',
+        [projectName, projectId, user.company_id]
+      );
+    } else {
+      await connection.query(
+        'UPDATE planning_projects SET project_name = ?, calendar_id = ? WHERE id = ? AND company_id = ?',
+        [projectName, calendarId, projectId, user.company_id]
+      );
+      if (durationSnapshot.size) await rescheduleCompanyTasks(connection, user.company_id, durationSnapshot);
+    }
+    await connection.commit();
+    return res.json({ success: true, project: { id: projectId, project_name: projectName, calendar_id: calendarId === undefined ? projects[0].calendar_id : calendarId } });
   } catch (err) {
+    if (connection) await connection.rollback();
     console.error('PATCH /api/planning-projects error:', err);
-    return res.status(500).json({ success: false, message: 'Unable to update project.' });
+    return res.status(500).json({ success: false, message: 'Unable to update project and recalculate its schedule.', detail: err.message });
+  } finally {
+    if (connection) connection.release();
   }
 });
 

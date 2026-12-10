@@ -201,3 +201,9 @@ body {
     max-width: 100%;
     overflow-x: hidden;
 }
+
+.forgot-password { text-align: right; margin-top: 8px !important; }
+.forgot-password a { font-size: 13px; font-weight: 600; }
+.resend-verification { margin-top: 8px; padding: 10px; background: rgba(255,255,255,.12); color: #f1d26a; border: 1px solid rgba(241,210,106,.55); }
+.resend-verification:hover { transform: none; box-shadow: none; }
+button:disabled { opacity: .65; cursor: wait; }
