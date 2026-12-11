@@ -1,0 +1,145 @@
+/* LUQTECH Organisation Chart 2.0 */
+.org-chart-page{max-width:1500px;margin:0 auto;padding:25px 27px 38px;color:#243650}
+.org-chart-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:19px}
+.org-chart-eyebrow{font-size:9px;font-weight:850;letter-spacing:1.8px;color:#7890ae}
+.org-chart-heading h1{margin:5px 0;color:#1d3558;font-size:26px;line-height:1.2}
+.org-chart-heading p{margin:0;color:#7b899c;font-size:12px}
+.org-chart-heading-actions{display:flex;align-items:center;gap:10px}
+.org-chart-live{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border-radius:20px;background:#eaf6f0;color:#267b58;font-size:10px;font-weight:750;white-space:nowrap}
+.org-chart-live i{width:7px;height:7px;border-radius:50%;background:#36a875;box-shadow:0 0 0 3px rgba(54,168,117,.12)}
+.org-chart-summary{display:flex;align-items:center;gap:14px;margin-bottom:15px;padding:15px 18px;border:1px solid #e0e8f2;border-radius:12px;background:linear-gradient(110deg,#fff,#f6f9fd);box-shadow:0 4px 14px rgba(31,55,88,.035)}
+.org-summary-icon{display:grid;place-items:center;width:43px;height:43px;border-radius:12px;background:#eaf1fb;color:#31578f;font-size:24px}
+.org-summary-copy{display:flex;flex-direction:column;gap:2px}
+.org-summary-copy strong{color:#29476f;font-size:19px;line-height:1.1}
+.org-summary-copy span{color:#8290a3;font-size:10px}
+.org-summary-divider{height:34px;width:1px;background:#e2e8f0;margin:0 5px}
+.org-summary-note{margin-left:auto;color:#8b97a8;font-size:10px;text-align:right}
+.org-chart-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;padding:10px;border:1px solid #e2e9f2;border-radius:11px;background:#fff;box-shadow:0 3px 12px rgba(31,55,88,.025)}
+.org-search-box{display:flex;align-items:center;gap:8px;min-width:230px;flex:1;padding:0 10px;border:1px solid #e0e7f0;border-radius:7px;background:#fbfcfe;color:#71829a}
+.org-search-box>span{font-size:20px;line-height:1}
+.org-search-box input{width:100%;height:34px;border:0;outline:0;background:transparent;color:#344963;font:inherit;font-size:11px}
+.org-department-filter{display:flex;align-items:center;gap:7px;padding:0 9px;border:1px solid #e0e7f0;border-radius:7px;background:#fff}
+.org-department-filter span{color:#8995a6;font-size:10px;white-space:nowrap}
+.org-department-filter select{height:34px;max-width:160px;border:0;outline:0;background:transparent;color:#435875;font:inherit;font-size:10px}
+.org-toolbar-spacer{flex:1}
+.org-tool-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:0 10px;border:1px solid #dfe7f0;border-radius:7px;background:#fff;color:#536985;font:inherit;font-size:10px;font-weight:700;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.org-tool-btn:hover{border-color:#b9cbe2;background:#f5f8fc;color:#294d7d}
+.org-tool-btn>span{font-size:16px;line-height:1}
+.org-tool-square{width:34px;padding:0;font-size:16px}
+.org-zoom-label{min-width:34px;text-align:center;color:#65768e;font-size:10px;font-variant-numeric:tabular-nums}
+.org-toolbar-divider{height:22px;width:1px;background:#e5eaf1;margin:0 2px}
+.org-chart-viewport{position:relative;min-height:390px;max-height:calc(100vh - 310px);overflow:auto;padding:35px 25px 55px;border:1px solid #e0e8f2;border-radius:12px;background-color:#fbfcfe;background-image:radial-gradient(#dce5f0 .8px,transparent .8px);background-size:19px 19px;box-shadow:inset 0 1px 3px rgba(31,55,88,.025)}
+.org-chart-viewport:fullscreen{max-height:none;height:100vh;box-sizing:border-box;border:0;border-radius:0;padding:45px;background-color:#f7f9fc}
+.org-chart-canvas{width:max-content;min-width:100%;display:flex;justify-content:center;transform-origin:top center}
+.org-tree,.org-tree-children{display:flex;justify-content:center;align-items:flex-start;list-style:none;margin:0;padding:0}
+.org-tree{padding-top:4px}
+.org-tree-item{position:relative;display:flex;flex-direction:column;align-items:center;padding:28px 12px 0}
+.org-tree-item:only-child{padding-top:0}
+.org-tree-children>.org-tree-item:before{content:"";position:absolute;top:0;left:50%;height:28px;border-left:1.5px solid #b8c8dc}
+.org-tree-children>.org-tree-item:after{content:"";position:absolute;top:0;left:0;right:0;border-top:1.5px solid #b8c8dc}
+.org-tree-children>.org-tree-item:first-child:after{left:50%}
+.org-tree-children>.org-tree-item:last-child:after{right:50%}
+.org-tree-children>.org-tree-item:only-child:after{display:none}
+.org-person-card{position:relative;display:flex;align-items:flex-start;gap:11px;width:230px;min-height:119px;box-sizing:border-box;padding:13px 13px 12px;border:1px solid #dce5f0;border-top:3px solid #5278ad;border-radius:11px;background:#fff;box-shadow:0 5px 14px rgba(31,55,88,.07);transition:transform .16s,box-shadow .16s,border-color .16s}
+.org-person-card:hover{z-index:2;transform:translateY(-3px);border-color:#b7c9e1;box-shadow:0 9px 20px rgba(31,55,88,.12)}
+.org-person-card.is-admin{border-top-color:#9272bd}
+.org-person-topline{position:relative;flex:0 0 39px}
+.org-person-avatar{display:grid;place-items:center;width:39px;height:39px;border-radius:12px;background:linear-gradient(145deg,#e9f0fb,#dce7f7);color:#31578f;font-size:12px;font-weight:850;letter-spacing:.4px}
+.org-person-card.is-admin .org-person-avatar{background:linear-gradient(145deg,#f0eafa,#e6dcf5);color:#76569f}
+.org-person-status{position:absolute;right:-1px;bottom:-1px;width:9px;height:9px;border:2px solid #fff;border-radius:50%;background:#5ba77d}
+.org-person-card.is-admin .org-person-status{background:#9877c3}
+.org-person-details{min-width:0;flex:1}
+.org-person-role{margin:0 0 4px;color:#29466e;font-size:11px;font-weight:800;line-height:1.3;overflow-wrap:anywhere}
+.org-person-name{color:#53657e;font-size:10px;line-height:1.4;overflow-wrap:anywhere}
+.org-person-department{display:flex;align-items:center;gap:5px;margin-top:7px;color:#617b9e;font-size:9px;font-weight:700;line-height:1.3}
+.org-person-department>span{width:6px;height:6px;border-radius:2px;background:#7c9bc3}
+.org-person-department.is-unassigned{color:#a0a9b6;font-weight:500}
+.org-person-id{margin-top:6px;color:#9aa5b4;font-size:8px;letter-spacing:.55px}
+.org-expand-btn{position:absolute;right:8px;bottom:-12px;z-index:3;display:flex;align-items:center;gap:4px;height:23px;padding:0 7px;border:1px solid #d8e3f0;border-radius:12px;background:#fff;color:#41638f;font-size:12px;font-weight:800;cursor:pointer;box-shadow:0 2px 5px rgba(31,55,88,.08)}
+.org-expand-btn span{font-size:9px;color:#8393a8}
+.org-chart-empty,.org-chart-loading,.org-chart-error{display:flex;align-items:center;justify-content:center;flex-direction:column;min-height:310px;text-align:center}
+.org-chart-empty>div,.org-chart-error>div{display:grid;place-items:center;width:52px;height:52px;margin-bottom:12px;border-radius:15px;background:#edf3fb;color:#456b9e;font-size:27px}
+.org-chart-empty h2,.org-chart-error h2{max-width:440px;margin:0 0 7px;color:#344c6d;font-size:15px}
+.org-chart-empty p,.org-chart-error p{max-width:470px;margin:0;color:#8995a6;font-size:11px;line-height:1.6}
+.org-chart-loading{gap:12px;color:#8290a3;font-size:11px}
+.org-chart-loading>span{width:25px;height:25px;border:3px solid #e3eaf3;border-top-color:#42699d;border-radius:50%;animation:orgChartSpin .8s linear infinite}
+.org-chart-error button{margin-top:12px}
+@keyframes orgChartSpin{to{transform:rotate(360deg)}}
+.org-chart-footer{display:flex;align-items:center;flex-wrap:wrap;gap:17px;padding:12px 3px;color:#8290a3;font-size:9px}
+.org-chart-footer>span{display:inline-flex;align-items:center;gap:6px}
+.org-chart-footer i{width:8px;height:8px;border-radius:3px;background:#5278ad}
+.org-chart-footer .org-legend-admin{background:#9272bd}
+.org-chart-footer .org-legend-member{background:#5278ad}
+.org-chart-footer-note{margin-left:auto}
+@media(max-width:900px){.org-chart-page{padding:19px 15px 30px}.org-chart-toolbar{gap:6px}.org-search-box{flex-basis:100%}.org-toolbar-spacer{display:none}.org-chart-viewport{max-height:calc(100vh - 330px)}.org-summary-note{display:none}}
+@media(max-width:600px){.org-chart-heading{align-items:flex-start;flex-direction:column}.org-chart-heading-actions{width:100%;justify-content:space-between}.org-chart-summary{gap:9px;padding:12px}.org-summary-icon{width:36px;height:36px}.org-summary-copy strong{font-size:16px}.org-summary-copy span{font-size:9px}.org-summary-divider{margin:0 2px}.org-department-filter{flex:1}.org-department-filter select{max-width:none;flex:1}.org-chart-viewport{padding:25px 12px 40px;min-height:330px}.org-chart-footer-note{margin-left:0}}
+@media print{.org-chart-page{max-width:none;padding:0}.org-chart-heading-actions,.org-chart-toolbar,.org-chart-summary,.org-chart-footer{display:none!important}.org-chart-viewport{max-height:none;overflow:visible;border:0;background:#fff;padding:10px}.org-chart-canvas{zoom:.8!important}.org-person-card{break-inside:avoid;box-shadow:none}.org-tree-item{break-inside:avoid}}
+
+
+.org-avatar-mode-control{display:inline-flex;align-items:center;gap:3px;padding:3px;border:1px solid #e0e7f0;border-radius:8px;background:#f8fafd}
+.org-avatar-mode-control>span{padding:0 6px;color:#8995a6;font-size:10px;white-space:nowrap}
+.org-avatar-mode-control button{height:27px;padding:0 8px;border:0;border-radius:5px;background:transparent;color:#75859a;font:inherit;font-size:9px;font-weight:750;cursor:pointer;transition:background .15s,color .15s}
+.org-avatar-mode-control button:hover{background:#edf2f8;color:#365983}
+.org-avatar-mode-control button.is-active{background:#e4edf9;color:#2e5689;box-shadow:0 1px 3px rgba(31,55,88,.08)}
+.org-person-avatar.has-photo{overflow:hidden;background:#e8eef6}
+.org-person-avatar.has-photo img{display:block;width:100%;height:100%;object-fit:cover}
+.org-person-card.no-avatar{gap:0;padding-left:16px}
+.org-person-card.no-avatar .org-person-details{width:100%}
+@media(max-width:900px){.org-avatar-mode-control{order:3}.org-chart-toolbar .org-toolbar-spacer{display:none}}
+@media(max-width:600px){.org-avatar-mode-control{flex:1;justify-content:center}.org-avatar-mode-control>span{margin-right:auto}}
+
+
+
+/* LUQTECH Organisation Chart 2.2 — Readable Cards */
+.org-tree-item{padding-left:8px;padding-right:8px}
+.org-person-card{
+  width:250px;
+  min-height:126px;
+  gap:10px;
+  padding:11px 12px 10px;
+  align-items:center;
+}
+.org-person-topline{flex-basis:46px}
+.org-person-avatar{
+  width:46px;
+  height:46px;
+  border-radius:12px;
+  font-size:14px;
+}
+.org-person-status{right:-1px;bottom:-1px}
+.org-person-details{align-self:center}
+.org-person-role{
+  margin-bottom:5px;
+  font-size:12px;
+  line-height:1.35;
+}
+.org-person-name{
+  font-size:11px;
+  line-height:1.45;
+}
+.org-person-department{
+  gap:6px;
+  margin-top:7px;
+  font-size:10px;
+  line-height:1.35;
+}
+.org-person-department>span{width:7px;height:7px}
+.org-person-id{
+  margin-top:6px;
+  font-size:9px;
+  letter-spacing:.45px;
+}
+.org-person-card.no-avatar{
+  gap:0;
+  padding:12px 15px;
+  align-items:center;
+}
+.org-person-card.no-avatar .org-person-details{width:100%}
+.org-expand-btn{right:8px}
+@media(max-width:600px){
+  .org-person-card{width:238px;min-height:120px;padding:10px 11px}
+  .org-person-avatar{width:43px;height:43px}
+  .org-person-topline{flex-basis:43px}
+  .org-person-role{font-size:11.5px}
+  .org-person-name{font-size:10.5px}
+}

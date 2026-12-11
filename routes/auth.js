@@ -1,9 +1,43 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const pool = require('../db/db');
 const { createRawToken, hashToken, isValidEmail } = require('../utils/auth_tokens');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../utils/email_service');
+
 const router = express.Router();
+
+const profileUploadDir = path.join(__dirname, '..', 'public', 'uploads', 'profiles');
+fs.mkdirSync(profileUploadDir, { recursive: true });
+const profileStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, profileUploadDir),
+  filename: (req, file, cb) => {
+    const ext = ({ 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' })[file.mimetype];
+    if (!ext) return cb(new Error('Format gambar tidak disokong.'));
+    cb(null, `user-${req.user.id}-${crypto.randomUUID()}${ext}`);
+  }
+});
+const profileAvatarUpload = multer({
+  storage: profileStorage,
+  limits: { fileSize: 3 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      return cb(new Error('Guna gambar JPG, PNG atau WEBP sahaja.'));
+    }
+    cb(null, true);
+  }
+});
+
+function handleProfileAvatarUpload(req, res, next) {
+  profileAvatarUpload.single('avatar')(req, res, error => {
+    if (error) return res.status(400).json({ success: false, message: error.message || 'Upload gambar tidak berjaya.' });
+    next();
+  });
+}
+
 
 const userCookieOptions = {
   httpOnly: true,
@@ -303,6 +337,7 @@ router.get('/check-user', async (req, res) => {
 
     const [userRows] = await pool.query(`
       SELECT u.id, u.email, u.first_name, u.last_name, u.is_admin, u.company_id,
+             u.profile_picture, u.status, u.email_verified,
              d.name AS department_name, c.company_name
       FROM users u
       LEFT JOIN org_chart o ON u.id = o.user_id AND u.company_id = o.company_id
@@ -324,7 +359,10 @@ router.get('/check-user', async (req, res) => {
       is_admin: user.is_admin === 1 || user.is_admin === '1',
       company_id: user.company_id,
       company_name: user.company_name || 'Tiada',
-      department_name: user.department_name || null
+      department_name: user.department_name || null,
+      profile_picture: user.profile_picture || null,
+      status: user.status || 'inactive',
+      email_verified: Number(user.email_verified) === 1
     } });
   } catch (err) {
     console.error('Ralat semak sesi user:', err);
@@ -335,28 +373,168 @@ router.get('/check-user', async (req, res) => {
 // POST /api/update-profile
 router.post('/update-profile', async (req, res) => {
   const currentUser = req.user;
-  if (!currentUser?.id) return res.status(401).json({ success: false, message: 'Tidak login' });
-  const { phone, birthdate, address, position } = req.body;
+  if (!currentUser?.id) return res.status(401).json({ success: false, message: 'Tidak login.' });
+
+  const phone = String(req.body.phone || '').trim();
+  const birthdate = String(req.body.birthdate || '').trim();
+  const address = String(req.body.address || '').trim();
+  const position = String(req.body.position || '').trim();
+
+  if (phone.length > 50 || address.length > 1000 || position.length > 100) {
+    return res.status(400).json({ success: false, message: 'Salah satu maklumat melebihi had yang dibenarkan.' });
+  }
+  if (birthdate && !/^\d{4}-\d{2}-\d{2}$/.test(birthdate)) {
+    return res.status(400).json({ success: false, message: 'Format tarikh lahir tidak sah.' });
+  }
+  if (birthdate) {
+    const parsed = new Date(`${birthdate}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0,10) !== birthdate) {
+      return res.status(400).json({ success: false, message: 'Tarikh lahir tidak sah.' });
+    }
+  }
   try {
-    await pool.query(`UPDATE users SET phone = ?, birthdate = ?, address = ?, position = ? WHERE id = ?`,
-      [phone || null, birthdate || null, address || null, position || null, currentUser.id]);
-    res.json({ success: true });
+    await pool.query(
+      'UPDATE users SET phone = ?, birthdate = ?, address = ?, position = ? WHERE id = ?',
+      [phone || null, birthdate || null, address || null, position || null, currentUser.id]
+    );
+    const [savedRows] = await pool.query(
+      "SELECT DATE_FORMAT(birthdate, '%Y-%m-%d') AS birthdate FROM users WHERE id = ? LIMIT 1",
+      [currentUser.id]
+    );
+    return res.json({
+      success: true,
+      message: 'Maklumat profil berjaya dikemaskini.',
+      saved_birthdate: savedRows[0]?.birthdate || null
+    });
   } catch (err) {
     console.error('Gagal update profile:', err);
-    res.status(500).json({ success: false, message: 'Gagal simpan maklumat' });
+    return res.status(500).json({ success: false, message: 'Gagal simpan maklumat profil.' });
   }
 });
 
-// GET /api/profile
+// GET /api/profile — private profile and company context for the signed-in user
 router.get('/profile', async (req, res) => {
   const currentUser = req.user;
-  if (!currentUser?.id) return res.status(401).json({ success: false, message: 'Tidak login' });
+  if (!currentUser?.id) return res.status(401).json({ success: false, message: 'Tidak login.' });
   try {
-    const [rows] = await pool.query('SELECT phone, birthdate, address, position FROM users WHERE id = ?', [currentUser.id]);
-    res.json({ success: true, profile: rows[0] || {} });
+    const [rows] = await pool.query(`
+      SELECT u.id, u.email, u.first_name, u.last_name, u.phone,
+             DATE_FORMAT(u.birthdate, '%Y-%m-%d') AS birthdate,
+             u.address, u.position, u.profile_picture, u.status, u.email_verified,
+             u.company_id, u.is_admin, c.company_name,
+             (SELECT o.position FROM org_chart o WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS org_position,
+             (SELECT d.name FROM org_chart o JOIN departments d ON d.id = o.department_id
+              WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS department_name
+      FROM users u
+      LEFT JOIN companies c ON c.id = u.company_id
+      WHERE u.id = ? LIMIT 1
+    `, [currentUser.id]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Profil pengguna tidak dijumpai.' });
+    const profile = rows[0];
+    profile.is_admin = Number(profile.is_admin) === 1;
+    profile.user_id = `LQT-${String(profile.id).padStart(6, '0')}`;
+    profile.fullname = `${profile.first_name || ''} ${profile.last_name || ''}`.trim();
+    profile.position = profile.position || '';
+    profile.org_position = profile.org_position || '';
+    profile.company_name = profile.company_name || '';
+    profile.department_name = profile.department_name || '';
+    profile.status = profile.status || 'inactive';
+    profile.email_verified = Number(profile.email_verified) === 1;
+    return res.json({ success: true, profile });
   } catch (err) {
     console.error('Gagal ambil data profile:', err);
-    res.status(500).json({ success: false, message: 'Gagal ambil maklumat' });
+    return res.status(500).json({ success: false, message: 'Gagal ambil maklumat profil. Pastikan migration profile_picture telah dijalankan.' });
+  }
+});
+
+// POST /api/profile/avatar — users may only upload their own profile picture
+router.post('/profile/avatar', (req, res, next) => {
+  if (!req.user?.id) return res.status(401).json({ success: false, message: 'Tidak login.' });
+  next();
+}, handleProfileAvatarUpload, async (req, res) => {
+  if (!req.file) return res.status(400).json({ success: false, message: 'Pilih gambar terlebih dahulu.' });
+  try {
+    const [rows] = await pool.query('SELECT profile_picture FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+    if (!rows.length) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(404).json({ success: false, message: 'Pengguna tidak dijumpai.' });
+    }
+    const imageUrl = `/uploads/profiles/${req.file.filename}`;
+    await pool.query('UPDATE users SET profile_picture = ? WHERE id = ?', [imageUrl, req.user.id]);
+    const oldUrl = rows[0].profile_picture;
+    if (oldUrl && oldUrl.startsWith('/uploads/profiles/')) {
+      const oldPath = path.join(profileUploadDir, path.basename(oldUrl));
+      if (oldPath !== req.file.path) fs.unlink(oldPath, () => {});
+    }
+    return res.json({ success: true, profile_picture: imageUrl, message: 'Gambar profil berjaya dikemaskini.' });
+  } catch (err) {
+    fs.unlink(req.file.path, () => {});
+    console.error('Gagal upload profile picture:', err);
+    return res.status(500).json({ success: false, message: 'Gagal mengemaskini gambar profil.' });
+  }
+});
+
+// POST /api/profile/change-password — changing password invalidates existing sessions
+router.post('/profile/change-password', async (req, res) => {
+  if (!req.user?.id) return res.status(401).json({ success: false, message: 'Tidak login.' });
+  const currentPassword = req.body.current_password;
+  const newPassword = req.body.new_password;
+  const confirmPassword = req.body.confirm_password;
+  if (typeof currentPassword !== 'string' || !currentPassword ||
+      typeof newPassword !== 'string' || newPassword.length < 10 ||
+      newPassword !== confirmPassword) {
+    return res.status(400).json({ success: false, message: 'Pastikan password semasa betul, password baharu sekurang-kurangnya 10 aksara dan pengesahan sepadan.' });
+  }
+  try {
+    const [rows] = await pool.query('SELECT password FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+    if (!rows.length || !await bcrypt.compare(currentPassword, rows[0].password)) {
+      return res.status(400).json({ success: false, message: 'Password semasa tidak tepat.' });
+    }
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    await pool.query('UPDATE users SET password = ?, auth_version = auth_version + 1 WHERE id = ?', [hashedPassword, req.user.id]);
+    res.clearCookie('user', userCookieOptions);
+    return res.json({ success: true, reauthenticate: true, message: 'Password berjaya ditukar. Sila login semula menggunakan password baharu.' });
+  } catch (err) {
+    console.error('Gagal menukar password:', err);
+    return res.status(500).json({ success: false, message: 'Tidak dapat menukar password sekarang.' });
+  }
+});
+
+// GET /api/users/directory?q=... — search only within the signed-in user's company
+router.get('/users/directory', async (req, res) => {
+  if (!req.user?.id) return res.status(401).json({ success: false, message: 'Tidak login.' });
+  if (!req.user.company_id) return res.json({ success: true, users: [] });
+  const query = String(req.query.q || '').trim();
+  if (query.length < 2) return res.json({ success: true, users: [] });
+  const numericId = query.replace(/^LQT-/i, '').replace(/^0+/, '');
+  const exactId = /^\d+$/.test(numericId) ? numericId : '';
+  const like = `%${query}%`;
+  try {
+    const [rows] = await pool.query(`
+      SELECT u.id, u.first_name, u.last_name, u.email, u.profile_picture,
+             u.is_admin, u.status,
+             c.company_name,
+             (SELECT o.position FROM org_chart o WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS position,
+             (SELECT d.name FROM org_chart o JOIN departments d ON d.id = o.department_id
+              WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS department_name
+      FROM users u
+      LEFT JOIN companies c ON c.id = u.company_id
+      WHERE u.company_id = ? AND u.status = 'active' AND u.email_verified = 1
+        AND (u.id = ? OR CONCAT('LQT-', LPAD(u.id, 6, '0')) LIKE ?
+             OR CONCAT(u.first_name, ' ', u.last_name) LIKE ? OR u.email LIKE ?)
+      ORDER BY u.first_name, u.last_name
+      LIMIT 25
+    `, [req.user.company_id, exactId || -1, like, like, like]);
+    return res.json({ success: true, users: rows.map(user => ({
+      id: user.id, user_id: `LQT-${String(user.id).padStart(6, '0')}`,
+      fullname: `${user.first_name || ''} ${user.last_name || ''}`.trim(),
+      email: user.email, profile_picture: user.profile_picture || null,
+      is_admin: Number(user.is_admin) === 1, company_name: user.company_name || '',
+      position: user.position || '', department_name: user.department_name || ''
+    })) });
+  } catch (err) {
+    console.error('User directory search error:', err);
+    return res.status(500).json({ success: false, message: 'Carian pengguna tidak berjaya.' });
   }
 });
 

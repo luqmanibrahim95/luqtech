@@ -1,0 +1,69 @@
+/* LUQTECH Company Information 2.0 */
+.company-info-page{max-width:1180px;margin:0 auto;padding:26px 28px 48px;color:#24344d}
+.company-info-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:20px}
+.company-info-eyebrow{font-size:10px;font-weight:800;letter-spacing:1.7px;color:#6880a3}
+.company-info-heading h1{margin:5px 0;color:#1d355b;font-size:27px;line-height:1.2}
+.company-info-heading p{margin:0;color:#748198;font-size:13px}
+.company-info-access{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:30px;font-size:10px;font-weight:750;white-space:nowrap}
+.company-info-access>span{width:7px;height:7px;border-radius:50%;background:currentColor}
+.company-info-access.is-admin{background:#f1edfb;color:#7254a6}
+.company-info-access.is-member{background:#eaf4fc;color:#416c9f}
+.company-info-hero{display:flex;align-items:center;gap:18px;margin-bottom:21px;padding:23px 25px;border:1px solid #dfe7f1;border-radius:15px;background:linear-gradient(115deg,#fff 0%,#f4f7fc 100%);box-shadow:0 5px 18px rgba(29,53,91,.045)}
+.company-info-hero-icon{display:grid;place-items:center;flex:0 0 64px;width:64px;height:64px;border-radius:17px;background:#eaf1fb;color:#31558f;font-size:29px}
+.company-info-hero-copy{min-width:0}
+.company-info-hero-copy>span{font-size:9px;letter-spacing:1.5px;font-weight:800;color:#8290a5}
+.company-info-hero-copy h2{margin:5px 0 6px;color:#203a63;font-size:21px;overflow-wrap:anywhere}
+.company-info-hero-copy p{margin:0;max-width:760px;color:#65758e;font-size:12px;line-height:1.65;white-space:pre-wrap}
+.company-info-section{margin-bottom:19px}
+.company-info-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}
+.company-info-section-heading h2{margin:0 0 4px;color:#2a4163;font-size:15px}
+.company-info-section-heading p{margin:0;color:#8793a5;font-size:10px}
+.company-info-section-icon{display:grid;place-items:center;width:35px;height:35px;border-radius:9px;background:#edf3fc;color:#31558f;font-size:19px}
+.company-info-card,.company-info-add-card{padding:20px 21px;border:1px solid #e0e7f0;border-radius:12px;background:#fff;box-shadow:0 3px 12px rgba(29,53,91,.035)}
+.company-info-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
+.company-info-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.company-info-field>span{color:#52647e;font-size:11px;font-weight:700}
+.company-info-field input,.company-info-field textarea{width:100%;min-width:0;box-sizing:border-box;padding:10px 11px;border:1px solid #dce4ee;border-radius:7px;background:#fff;color:#26364e;font:inherit;font-size:12px;outline:none;transition:border-color .15s,box-shadow .15s}
+.company-info-field input:focus,.company-info-field textarea:focus{border-color:#7695c3;box-shadow:0 0 0 3px rgba(49,85,143,.09)}
+.company-info-field input:disabled,.company-info-field textarea:disabled{background:#f5f7fa;color:#69788e;opacity:1}
+.company-info-field textarea{resize:vertical;min-height:78px;line-height:1.5}
+.company-info-field small{color:#9aa4b3;font-size:10px}
+.company-info-field-wide{grid-column:1/-1}
+.company-info-form-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:17px;padding-top:14px;border-top:1px solid #edf0f5}
+.company-info-status{font-size:10px;color:#8591a3;line-height:1.5}
+.company-info-status.is-success{color:#16815b}
+.company-info-status.is-error{color:#c2413b}
+.company-info-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:9px 14px;border:1px solid transparent;border-radius:7px;font-size:10px;font-weight:750;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+.company-info-btn:disabled{opacity:.55;cursor:wait}
+.company-info-btn-primary{background:#31558f;color:#fff}
+.company-info-btn-primary:hover:not(:disabled){background:#244675;transform:translateY(-1px)}
+.company-info-btn-secondary{border-color:#dce5f0;background:#fff;color:#526987}
+.company-info-btn-danger{border-color:#f0dada;background:#fff;color:#b94f4f}
+.company-info-btn-danger:hover:not(:disabled){background:#fff4f4;border-color:#e9c3c3}
+.company-info-extra-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.company-info-extra-card{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:14px 15px;border:1px solid #e2e9f2;border-radius:10px;background:#fff}
+.company-info-extra-copy{display:flex;flex-direction:column;gap:5px;min-width:0}
+.company-info-extra-copy span{color:#8290a3;font-size:10px}
+.company-info-extra-copy strong{color:#344a69;font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.company-info-extra-actions{display:flex;gap:5px;flex:0 0 auto}
+.company-info-icon-btn{display:grid;place-items:center;width:29px;height:29px;border:1px solid #dce5f0;border-radius:7px;background:#fff;color:#526987;font-size:15px;cursor:pointer}
+.company-info-icon-btn:hover{background:#f3f6fb}
+.company-info-icon-btn.is-danger{border-color:#f1dede;color:#bf5555;font-size:19px}
+.company-info-icon-btn.is-danger:hover{background:#fff4f4}
+.company-info-empty{grid-column:1/-1;padding:23px;border:1px dashed #dce5f0;border-radius:10px;text-align:center;color:#8995a6;font-size:11px;background:#fbfcfe}
+.company-info-add-card{margin-top:12px;background:#fbfcfe}
+.company-info-add-card h3{margin:0 0 4px;color:#334968;font-size:13px}
+.company-info-add-card p{margin:0 0 13px;color:#8793a5;font-size:10px}
+.company-info-add-fields{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:11px}
+.company-info-leave{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:22px;padding:16px 18px;border:1px solid #f0e1e1;border-radius:11px;background:#fffdfd}
+.company-info-leave strong{color:#8e4545;font-size:11px}
+.company-info-leave p{margin:4px 0 0;color:#9b8585;font-size:10px;line-height:1.5}
+.company-info-loading,.company-info-error{display:flex;align-items:center;justify-content:center;flex-direction:column;min-height:260px;color:#748198;font-size:12px;text-align:center}
+.company-info-spinner{width:23px;height:23px;margin-bottom:11px;border:3px solid #e5ebf3;border-top-color:#31558f;border-radius:50%;animation:companyInfoSpin .8s linear infinite}
+@keyframes companyInfoSpin{to{transform:rotate(360deg)}}
+.company-info-error{gap:8px}
+.company-info-error>span{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#fff1f1;color:#bd5555;font-weight:800;font-size:19px}
+.company-info-error h2{margin:0;color:#344a69;font-size:16px}
+.company-info-error p{margin:0 0 8px;color:#8793a5;font-size:11px}
+@media(max-width:760px){.company-info-page{padding:19px 14px 35px}.company-info-heading{align-items:flex-start;flex-direction:column}.company-info-hero{align-items:flex-start;padding:17px}.company-info-extra-grid{grid-template-columns:1fr}}
+@media(max-width:540px){.company-info-fields{grid-template-columns:1fr}.company-info-field-wide{grid-column:auto}.company-info-card,.company-info-add-card{padding:16px}.company-info-form-footer,.company-info-leave{align-items:stretch;flex-direction:column}.company-info-add-fields{grid-template-columns:1fr}.company-info-add-fields .company-info-btn{width:100%}}

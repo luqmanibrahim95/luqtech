@@ -935,3 +935,40 @@ body.planning-gantt-column-resizing *{
 .planning-override-date button{width:18px;height:18px;padding:0;border:0;border-radius:50%;background:transparent;color:#166534;font-size:16px;line-height:16px;cursor:pointer}
 .planning-override-date button:hover{background:#d1fae5}
 .planning-override-empty{color:#64748b;font-size:12px}
+
+
+/* Holiday Manager: guided single-date, date-range and multi-date entry. */
+.planning-holiday-manager{margin-top:14px}
+.planning-holiday-builder{padding:13px;border:1px solid #dce5f0;border-radius:10px;background:#f8fafd}
+.planning-holiday-builder-top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(170px,.8fr);gap:12px}
+.planning-holiday-builder .planning-field{margin:0 0 10px}
+.planning-holiday-builder input,.planning-holiday-builder select,.planning-holiday-year-filter select{width:100%;min-width:0;box-sizing:border-box}
+.planning-holiday-date-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+.planning-holiday-date-fields:not([hidden]){display:grid}
+#planningHolidaySingleFields{grid-template-columns:minmax(0,1fr)}
+#planningHolidayMultipleFields{grid-template-columns:minmax(0,1fr) auto}
+.planning-holiday-builder-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px}
+.planning-holiday-builder-actions .planning-field-help{margin:0;line-height:1.45}
+.planning-holiday-list-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 0 8px;color:#263b59;font-size:12px}
+.planning-holiday-list-tools{display:flex;align-items:center;gap:8px}
+.planning-holiday-year-filter{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b}
+.planning-holiday-year-filter select{width:auto;padding:5px 24px 5px 8px;border:1px solid #dbe4ef;border-radius:6px;background:#fff;color:#334155}
+.planning-holiday-list{display:flex;flex-direction:column;max-height:220px;overflow:auto;border:1px solid #e1e8f0;border-radius:8px;background:#fff}
+.planning-holiday-item{display:grid;grid-template-columns:130px minmax(0,1fr) 30px;gap:10px;align-items:center;padding:9px 11px;border-bottom:1px solid #edf1f5}
+.planning-holiday-item:last-child{border-bottom:0}
+.planning-holiday-item-date{display:flex;flex-direction:column;gap:2px}
+.planning-holiday-item-date strong{font-size:11px;color:#334155}
+.planning-holiday-item-date span{font-size:9px;color:#94a3b8}
+.planning-holiday-item-name{font-size:11px;color:#475569;overflow-wrap:anywhere}
+.planning-holiday-remove{width:26px;height:26px;border:1px solid #fee2e2;border-radius:6px;background:#fff7f7;color:#b91c1c;font-size:17px;cursor:pointer}
+.planning-holiday-empty{padding:16px;text-align:center;color:#94a3b8;font-size:11px}
+.planning-holiday-selected{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.planning-holiday-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid #dbeafe;border-radius:20px;background:#eff6ff;color:#1e40af;font-size:10px}
+.planning-holiday-chip button{border:0;background:transparent;color:#1d4ed8;font-size:14px;line-height:1;cursor:pointer;padding:0}
+@media(max-width:620px){
+  .planning-holiday-builder-top,.planning-holiday-date-fields{grid-template-columns:1fr}
+  #planningHolidayMultipleFields{grid-template-columns:1fr}
+  .planning-holiday-builder-actions{align-items:flex-start;flex-direction:column}
+  .planning-holiday-item{grid-template-columns:105px minmax(0,1fr) 28px;gap:7px;padding:8px}
+  .planning-holiday-list-head{align-items:flex-start}
+}

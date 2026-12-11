@@ -1,179 +1,278 @@
+/* LUQTECH Company Members Management */
+function companyMembersEscape(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+async function companyMembersFetchJson(url, options = {}) {
+  const response = await fetch(url, { credentials: 'same-origin', ...options });
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : {}; }
+  catch {
+    throw new Error(`Respons server tidak sah (HTTP ${response.status}).`);
+  }
+  if (!response.ok) throw new Error(data.message || `Permintaan gagal (HTTP ${response.status}).`);
+  return data;
+}
+
 async function getDepartments() {
   try {
-    const res = await fetch('/api/departments');
-    const data = await res.json();
-    if (!data.departments) return [];
-    return data.departments;
+    const data = await companyMembersFetchJson('/api/departments');
+    return Array.isArray(data.departments) ? data.departments : [];
   } catch (err) {
     console.error('Gagal ambil jabatan:', err);
     return [];
   }
 }
 
-function loadCompanyMembers() {
-  fetch('/api/check-user')
-    .then(res => {
-      if (!res.ok) throw new Error('Sesi tamat');
-      return res.json();
-    })
-    .then(async data => {
-      const currentUser = data.user;
-      const departments = await getDepartments();
+async function loadCompanyMembers() {
+  const panel = document.querySelector('.center-panel');
+  if (!panel) return;
+  panel.innerHTML = `
+    <section class="cm-page">
+      <div class="cm-loading"><span class="cm-spinner"></span><span>Memuatkan ahli syarikat...</span></div>
+    </section>`;
 
-      fetch('/api/org-chart/company-members')
-        .then(res => res.json())
-        .then(data => {
-          if (!data.success) {
-            alert(data.message || 'Gagal ambil senarai ahli.');
-            return;
-          }
+  try {
+    const [userData, departments, membersData] = await Promise.all([
+      companyMembersFetchJson('/api/check-user'),
+      getDepartments(),
+      companyMembersFetchJson('/api/org-chart/company-members')
+    ]);
+    if (!userData.user) throw new Error('Maklumat pengguna tidak dijumpai. Sila log masuk semula.');
+    if (!membersData.success) throw new Error(membersData.message || 'Gagal mengambil senarai ahli.');
 
-          const members = data.members;
-          const options = members.map(m => `<option value="${m.id}">${m.fullname}</option>`).join('');
-
-          const list = members.map(member => {
-            const isSelf = currentUser.id === member.id;
-            const role = member.is_admin ? 'Admin' : 'Staf';
-
-            const deptOptions = [`<option value="">Tiada</option>`]
-              .concat(departments.map(d => `
-                <option value="${d.id}" ${d.id == member.department_id ? 'selected' : ''}>${d.name}</option>
-              `)).join('');
-
-            return `
-              <li style="margin-bottom: 20px;">
-                <strong>${member.fullname}</strong> (${member.email}) - ${role}
-                ${!member.is_admin && !isSelf ? `
-                  <button onclick="promoteToAdmin(${member.id})">🚀 Jadikan Admin</button>
-                  <button onclick="removeMember(${member.id})">❌</button>
-                ` : ''}
-
-                <div style="margin-top: 5px; padding-left: 15px;">
-                  Jawatan: <input type="text" id="position_${member.id}" value="${member.position || ''}" placeholder="Contoh: Pengurus"/><br>
-                  Department: 
-                  <select id="department_${member.id}">
-                    ${deptOptions}
-                  </select><br>
-                  Lapor kepada: 
-                  <select id="parent_${member.id}">
-                    <option value="NONE">Tiada</option>
-                    <option value="ROOT">Higher Authority</option>
-                    ${options.replace(`value="${member.id}"`, `value="${member.id}" disabled`)}
-                  </select>
-                  <button onclick="saveOrgInfo(${member.id})">💾 Simpan</button>
-                </div>
-              </li>
-            `;
-          }).join('');
-
-          document.querySelector('.center-panel').innerHTML = `
-            <h2>👥 Ahli Syarikat</h2>
-            <ul>${list}</ul>
-          `;
-
-          members.forEach(member => {
-            const select = document.getElementById(`parent_${member.id}`);
-            if (select) {
-              if (member.parent_user_id === 'ROOT') {
-                select.value = "ROOT";
-              } else if (member.parent_user_id && member.parent_user_id !== 'NONE') {
-                select.value = member.parent_user_id;
-              }
-            }
-          });
-        });
-    })
-    .catch(err => {
-      alert('Sesi tamat. Sila login semula.');
-      window.location.href = '/';
-    });
+    const currentUser = userData.user;
+    const members = Array.isArray(membersData.members) ? membersData.members : [];
+    renderCompanyMembers(members, departments, currentUser);
+  } catch (err) {
+    console.error('Load company members failed:', err);
+    panel.innerHTML = `
+      <section class="cm-page">
+        <div class="cm-error">
+          <div class="cm-error-icon">!</div>
+          <h2>Tidak dapat memuatkan ahli syarikat</h2>
+          <p>${companyMembersEscape(err.message || 'Ralat tidak dijangka.')}</p>
+          <button class="cm-btn cm-btn-primary" type="button" onclick="loadCompanyMembers()">Cuba Lagi</button>
+        </div>
+      </section>`;
+    if (/sesi|log masuk/i.test(err.message || '')) {
+      setTimeout(() => { window.location.href = '/'; }, 1800);
+    }
+  }
 }
 
-function removeMember(userId) {
-  if (!confirm("Adakah anda pasti mahu keluarkan pengguna ini dari syarikat?")) return;
+function renderCompanyMembers(members, departments, currentUser) {
+  const panel = document.querySelector('.center-panel');
+  if (!panel) return;
 
-  fetch('/api/remove-member', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ user_id: userId })
-  })
-    .then(res => res.json())
-    .then(data => {
-      if (data.success) {
-        alert("Pengguna telah dikeluarkan.");
-        loadCompanyMembers();
-      } else {
-        alert(data.message || "Gagal keluarkan pengguna.");
-      }
+  const adminCount = members.filter(m => m.is_admin === true || m.is_admin === 1 || m.is_admin === '1').length;
+  const staffCount = members.length - adminCount;
+  const selfId = String(currentUser.id);
+
+  const cards = members.map(member => {
+    const id = Number(member.id);
+    const isSelf = String(member.id) === selfId;
+    const isAdmin = member.is_admin === true || member.is_admin === 1 || member.is_admin === '1';
+    const name = member.fullname || [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Pengguna';
+    const safeName = companyMembersEscape(name);
+    const safeEmail = companyMembersEscape(member.email || 'Tiada email');
+    const initials = companyMembersEscape(name.trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase() || 'U');
+
+    const departmentOptions = [
+      `<option value="">Belum ditetapkan</option>`,
+      ...departments.map(dept => `<option value="${Number(dept.id)}" ${String(dept.id) === String(member.department_id) ? 'selected' : ''}>${companyMembersEscape(dept.name)}</option>`)
+    ].join('');
+
+    const parentOptions = [
+      `<option value="NONE">Tiada</option>`,
+      `<option value="ROOT">Higher Authority</option>`,
+      ...members.map(other => {
+        const selected = String(member.parent_user_id) === String(other.id) ? 'selected' : '';
+        const disabled = String(other.id) === String(member.id) ? 'disabled' : '';
+        return `<option value="${Number(other.id)}" ${selected} ${disabled}>${companyMembersEscape(other.fullname || 'Pengguna')}</option>`;
+      })
+    ].join('');
+
+    const roleTag = isAdmin
+      ? '<span class="cm-role cm-role-admin">Administrator</span>'
+      : '<span class="cm-role cm-role-staff">Staff</span>';
+
+    const actions = !isAdmin && !isSelf ? `
+      <button class="cm-btn cm-btn-secondary cm-promote-btn" type="button" onclick="promoteToAdmin(${id})" title="Jadikan administrator">
+        <span aria-hidden="true">↑</span> Promote to Admin
+      </button>
+      <button class="cm-btn cm-btn-danger-ghost" type="button" onclick="removeMember(${id})" title="Keluarkan ahli" aria-label="Keluarkan ${safeName}">
+        <span aria-hidden="true">×</span>
+      </button>` : (isSelf ? '<span class="cm-self-label">You</span>' : '');
+
+    const searchText = companyMembersEscape(`${name} ${member.email || ''} ${member.position || ''} ${member.department_name || ''} ${member.id}`.toLowerCase());
+
+    return `
+      <article class="cm-member-card" data-member-card data-role="${isAdmin ? 'admin' : 'staff'}" data-search="${searchText}">
+        <div class="cm-member-top">
+          <div class="cm-member-identity">
+            <div class="cm-avatar">${initials}</div>
+            <div class="cm-member-copy">
+              <div class="cm-member-name-row"><h3>${safeName}</h3>${roleTag}</div>
+              <p>${safeEmail}</p>
+              <span class="cm-member-id">User ID · ${Number.isFinite(id) ? `LQT-${String(id).padStart(6, '0')}` : '—'}</span>
+            </div>
+          </div>
+          <div class="cm-member-actions">${actions}</div>
+        </div>
+
+        <div class="cm-member-fields">
+          <label class="cm-field">
+            <span>Position / Job Title</span>
+            <input type="text" id="position_${id}" value="${companyMembersEscape(member.position || '')}" placeholder="Contoh: Engineering Manager" maxlength="120">
+          </label>
+          <label class="cm-field">
+            <span>Department</span>
+            <select id="department_${id}">${departmentOptions}</select>
+          </label>
+          <label class="cm-field cm-field-wide">
+            <span>Reports To</span>
+            <select id="parent_${id}">${parentOptions}</select>
+          </label>
+        </div>
+        <div class="cm-card-footer">
+          <span class="cm-save-feedback" id="member_feedback_${id}" aria-live="polite"></span>
+          <button class="cm-btn cm-btn-primary" type="button" onclick="saveOrgInfo(${id})">
+            <span aria-hidden="true">✓</span> Save Changes
+          </button>
+        </div>
+      </article>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <section class="cm-page">
+      <header class="cm-page-header">
+        <div>
+          <div class="cm-eyebrow">COMPANY ADMINISTRATION</div>
+          <h1>Company Members</h1>
+          <p>Manage your company users, roles and organisation reporting structure.</p>
+        </div>
+        <div class="cm-header-mark" aria-hidden="true">♧</div>
+      </header>
+
+      <div class="cm-stats">
+        <div class="cm-stat-card"><span class="cm-stat-icon cm-stat-blue">♙</span><div><strong>${members.length}</strong><span>Total Members</span></div></div>
+        <div class="cm-stat-card"><span class="cm-stat-icon cm-stat-purple">⚙</span><div><strong>${adminCount}</strong><span>Administrators</span></div></div>
+        <div class="cm-stat-card"><span class="cm-stat-icon cm-stat-green">♧</span><div><strong>${staffCount}</strong><span>Staff Members</span></div></div>
+      </div>
+
+      <div class="cm-toolbar">
+        <div class="cm-search-wrap"><span aria-hidden="true">⌕</span><input id="cmMemberSearch" type="search" placeholder="Search by name, email, User ID, position..." autocomplete="off"></div>
+        <select id="cmRoleFilter" class="cm-filter" aria-label="Filter by role">
+          <option value="all">All roles</option><option value="admin">Administrators</option><option value="staff">Staff</option>
+        </select>
+        <span class="cm-results-count" id="cmResultsCount">${members.length} members</span>
+      </div>
+
+      <div class="cm-list-heading"><div><h2>Member Directory</h2><p>Update job title, department and reporting manager.</p></div><span>${members.length} ${members.length === 1 ? 'member' : 'members'}</span></div>
+      <div class="cm-member-list" id="cmMemberList">
+        ${cards || '<div class="cm-empty"><div>♧</div><h3>No members found</h3><p>There are currently no members in this company.</p></div>'}
+      </div>
+      <div class="cm-no-results" id="cmNoResults" hidden><strong>No matching members</strong><span>Try another name, email or filter.</span></div>
+    </section>`;
+
+  const search = document.getElementById('cmMemberSearch');
+  const filter = document.getElementById('cmRoleFilter');
+  const applyFilter = () => {
+    const term = (search.value || '').trim().toLowerCase();
+    const role = filter.value;
+    let visible = 0;
+    document.querySelectorAll('[data-member-card]').forEach(card => {
+      const match = (!term || card.dataset.search.includes(term)) && (role === 'all' || card.dataset.role === role);
+      card.hidden = !match;
+      if (match) visible++;
     });
+    document.getElementById('cmResultsCount').textContent = `${visible} ${visible === 1 ? 'member' : 'members'}`;
+    document.getElementById('cmNoResults').hidden = visible !== 0 || members.length === 0;
+  };
+  search.addEventListener('input', applyFilter);
+  filter.addEventListener('change', applyFilter);
 }
 
-function promoteToAdmin(userId) {
-  if (!confirm("Anda pasti mahu jadikan pengguna ini sebagai admin?")) return;
-
-  fetch('/api/promote-admin', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ user_id: userId })
-  })
-    .then(res => res.json())
-    .then(data => {
-      if (data.success) {
-        alert("Pengguna telah dijadikan admin.");
-        loadCompanyMembers();
-      } else {
-        alert(data.message || "Gagal naik taraf.");
-      }
-    });
+function setCompanyMemberFeedback(userId, message, isError = false) {
+  const target = document.getElementById(`member_feedback_${userId}`);
+  if (!target) return;
+  target.textContent = message;
+  target.classList.toggle('is-error', isError);
+  target.classList.toggle('is-success', !isError);
 }
 
-function saveOrgInfo(userId) {
-  const position = document.getElementById(`position_${userId}`).value.trim();
-  const departmentId = document.getElementById(`department_${userId}`).value || null;
-  let parentId = document.getElementById(`parent_${userId}`).value;
-
-  if (parentId === "ROOT") {
-    parentId = null;
-  } else if (parentId === "NONE") {
-    fetch('/api/org-chart/delete', {
+async function removeMember(userId) {
+  if (!confirm('Adakah anda pasti mahu keluarkan pengguna ini dari syarikat?')) return;
+  try {
+    const data = await companyMembersFetchJson('/api/remove-member', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId })
-    })
-      .then(res => res.json())
-      .then(data => {
-        if (data.success) {
-          alert("Pengguna dikeluarkan dari carta organisasi.");
-          loadCompanyMembers();
-        } else {
-          alert(data.message || "Gagal padam dari carta.");
-        }
-      });
-    return;
-  }
-
-  fetch('/api/org-chart/save-org-info', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      user_id: userId,
-      position,
-      department_id: departmentId === "" ? null : Number(departmentId),
-      parent_user_id: parentId
-    })
-  })
-    .then(res => res.json())
-    .then(data => {
-      if (data.success) {
-        alert("Maklumat jawatan berjaya disimpan!");
-      } else {
-        alert(data.message || "Gagal simpan maklumat.");
-      }
-    })
-    .catch(err => {
-      console.error('Ralat:', err);
-      alert("Ralat ketika menghantar maklumat.");
     });
+    if (data.success) {
+      alert('Pengguna telah dikeluarkan.');
+      loadCompanyMembers();
+    } else alert(data.message || 'Gagal keluarkan pengguna.');
+  } catch (err) { alert(err.message || 'Gagal keluarkan pengguna.'); }
 }
 
+async function promoteToAdmin(userId) {
+  if (!confirm('Anda pasti mahu jadikan pengguna ini sebagai admin?')) return;
+  try {
+    const data = await companyMembersFetchJson('/api/promote-admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId })
+    });
+    if (data.success) {
+      alert('Pengguna telah dijadikan admin.');
+      loadCompanyMembers();
+    } else alert(data.message || 'Gagal naik taraf.');
+  } catch (err) { alert(err.message || 'Gagal naik taraf.'); }
+}
 
+async function saveOrgInfo(userId) {
+  const positionEl = document.getElementById(`position_${userId}`);
+  const departmentEl = document.getElementById(`department_${userId}`);
+  const parentEl = document.getElementById(`parent_${userId}`);
+  if (!positionEl || !departmentEl || !parentEl) return;
+
+  const position = positionEl.value.trim();
+  const departmentValue = departmentEl.value;
+  let parentId = parentEl.value;
+
+  try {
+    if (parentId === 'NONE') {
+      const data = await companyMembersFetchJson('/api/org-chart/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId })
+      });
+      if (!data.success) throw new Error(data.message || 'Gagal padam dari carta.');
+      setCompanyMemberFeedback(userId, 'Reporting structure removed.');
+      loadCompanyMembers();
+      return;
+    }
+
+    if (parentId === 'ROOT') parentId = null;
+    const data = await companyMembersFetchJson('/api/org-chart/save-org-info', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: userId,
+        position,
+        department_id: departmentValue ? Number(departmentValue) : null,
+        parent_user_id: parentId
+      })
+    });
+    if (!data.success) throw new Error(data.message || 'Gagal simpan maklumat.');
+    setCompanyMemberFeedback(userId, 'Changes saved successfully.');
+  } catch (err) {
+    console.error('Save company member failed:', err);
+    setCompanyMemberFeedback(userId, err.message || 'Gagal menyimpan maklumat.', true);
+  }
+}

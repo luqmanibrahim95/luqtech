@@ -58,7 +58,8 @@ router.get('/get', async (req, res) => {
 
   try {
     const [rows] = await pool.query(
-      `SELECT oc.*, CONCAT(u.first_name, ' ', u.last_name) AS fullname
+      `SELECT oc.*, CONCAT(u.first_name, ' ', u.last_name) AS fullname,
+              u.profile_picture, u.is_admin
        FROM org_chart oc
        JOIN users u ON u.id = oc.user_id
        WHERE oc.company_id = ?`,
@@ -83,7 +84,7 @@ router.get('/company-members', async (req, res) => {
   try {
     const [rows] = await pool.query(`
       SELECT 
-        u.id, u.email, u.first_name, u.last_name, u.is_admin,
+        u.id, u.email, u.first_name, u.last_name, u.is_admin, u.profile_picture,
         o.position, o.parent_user_id, o.department_id,
         d.name AS department_name
       FROM users u
@@ -102,7 +103,8 @@ router.get('/company-members', async (req, res) => {
         id: user.id,
         email: user.email,
         fullname: `${user.first_name} ${user.last_name}`,
-        is_admin: user.is_admin === '1',
+        is_admin: user.is_admin === '1' || user.is_admin === 1,
+        profile_picture: user.profile_picture || null,
         position: user.position || '',
         department_id: user.department_id || '', // 🆕
         department_name: user.department_name || '', // 🆕

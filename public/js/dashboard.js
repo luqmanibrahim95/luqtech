@@ -1053,7 +1053,11 @@
 
         if (nameEl) nameEl.textContent = name;
         if (roleEl) roleEl.textContent = user.is_admin ? 'Administrator' : 'Pengguna';
-        if (avatar) avatar.textContent = name.trim().charAt(0).toUpperCase();
+        if (avatar) {
+          const safePicture = String(user.profile_picture || '').replace(/[&<>\"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[ch]));
+          const safeName = name.replace(/[&<>\"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[ch]));
+          avatar.innerHTML = user.profile_picture ? `<img src="${safePicture}" alt="${safeName}">` : safeName.trim().charAt(0).toUpperCase();
+        }
         window.isAdmin = user.is_admin;
         window.companyId = user.company_id;
 
@@ -1063,6 +1067,7 @@
             company.title = user.company_name || 'Syarikat';
           }
           if (department) department.textContent = `Jabatan: ${user.department_name || 'Tiada'}`;
+          addNavItem('companyNavItems', 'Maklumat Syarikat', '▦', 'companyinfo');
           addNavItem('companyNavItems', 'Carta Organisasi', '⌘', 'orgchart');
           if (user.is_admin) {
             const label = document.createElement('div');

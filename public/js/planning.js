@@ -5,6 +5,8 @@ window.loadPlanningCalendar = function () {
   const root = document.querySelector('.center-panel');
   if (!root) return;
 
+  let holidayDraft = [];
+  let holidayMultipleDates = new Set();
   const state = { tasks: [], projects: [], calendars: [], calendarDetails: {}, dependencies: [], customColumns: [], customValues: {}, visibleCustomColumns: [], visibleGanttColumns: ['start','finish','period','progress','status'], view: 'gantt', selectedTaskId: null, monthOffset: 0, timelineScrollLeft: null, collapsedWbs: new Set(), selectedWbsIds: new Set(), calendarShowSummary: false, selectedProjectIds: null, workingDayOverrides: [] };
   const calendarSummaryPreferenceKey = `luqtech_calendar_show_summary_${window.currentUser?.id || window.userId || 'default'}`;
   try { state.calendarShowSummary = localStorage.getItem(calendarSummaryPreferenceKey) === 'true'; } catch (_) {}
@@ -209,7 +211,24 @@ window.loadPlanningCalendar = function () {
               </div>
               <p class="planning-field-help">Default: 8:30 AM–4:30 PM with 1:00 PM–2:00 PM lunch break. Untick a day to mark it non-working.</p>
             </section>
-            <label class="planning-field planning-field-wide planning-calendar-holidays-field">Holidays <span class="planning-field-help">One holiday per line, using YYYY-MM-DD | Holiday name</span><textarea id="planningCalendarHolidays" rows="4" placeholder="2026-01-01 | New Year's Day&#10;2026-02-17 | Company Holiday"></textarea></label>
+            <section class="planning-calendar-section planning-holiday-manager" aria-labelledby="planningHolidayHeading">
+              <div class="planning-project-list-head"><div><h3 id="planningHolidayHeading">Holiday Manager</h3><span>Tambah satu tarikh, beberapa tarikh atau tempoh cuti sekali gus.</span></div><span id="planningHolidayCount">0 holidays</span></div>
+              <div class="planning-holiday-builder">
+                <div class="planning-holiday-builder-top">
+                  <label class="planning-field">Holiday name<input id="planningHolidayName" maxlength="180" placeholder="e.g. Hari Raya Aidilfitri"></label>
+                  <label class="planning-field">Add method<select id="planningHolidayMode"><option value="single">Single date</option><option value="range">Date range</option><option value="multiple">Multiple dates</option></select></label>
+                </div>
+                <div class="planning-holiday-date-fields" id="planningHolidaySingleFields"><label class="planning-field">Holiday date<input id="planningHolidayDate" type="date"></label></div>
+                <div class="planning-holiday-date-fields" id="planningHolidayRangeFields" hidden><label class="planning-field">Start date<input id="planningHolidayStart" type="date"></label><label class="planning-field">End date<input id="planningHolidayEnd" type="date"></label></div>
+                <div class="planning-holiday-date-fields" id="planningHolidayMultipleFields" hidden><label class="planning-field">Choose date<input id="planningHolidayMultipleDate" type="date"></label><button type="button" class="planning-btn planning-btn-secondary" id="planningHolidayAddDate">＋ Add date</button></div>
+                <div id="planningHolidaySelectedDates" class="planning-holiday-selected" hidden></div>
+                <div class="planning-holiday-builder-actions"><span class="planning-field-help" id="planningHolidayHint">Pilih satu tarikh untuk cuti sehari.</span><button type="button" class="planning-btn planning-btn-primary" id="planningHolidayAdd">＋ Add Holiday</button></div>
+              </div>
+              <div class="planning-holiday-list-head"><strong>Added holidays</strong><div class="planning-holiday-list-tools"><label class="planning-holiday-year-filter">Year <select id="planningHolidayYear"><option value="all">All years</option></select></label><button type="button" class="planning-btn planning-btn-secondary" id="planningHolidayClear" hidden>Clear all</button></div></div>
+              <div id="planningHolidayList" class="planning-holiday-list"><div class="planning-holiday-empty">No holidays added yet.</div></div>
+              <input type="hidden" id="planningCalendarHolidays">
+              <p class="planning-field-help">Cuti yang bertindih pada tarikh sama akan dikemas kini dengan nama cuti yang baharu. Semua tarikh disimpan dalam working calendar sedia ada.</p>
+            </section>
             <p class="planning-project-note">Working-hour settings are saved per calendar. The current Gantt scheduler remains date-based until the time-aware scheduling engine is enabled in the next upgrade phase.</p>
             <div class="planning-project-form-actions"><button type="button" class="planning-btn planning-btn-secondary" id="planningCancelCalendarEdit" hidden>Cancel edit</button><button type="submit" class="planning-btn planning-btn-primary" id="planningSaveCalendar">＋ Create Calendar</button></div>
             <p class="planning-form-message" id="planningCalendarMessage" role="status"></p>
@@ -598,9 +617,70 @@ window.loadPlanningCalendar = function () {
     list.querySelectorAll('[data-calendar-edit]').forEach(button => button.addEventListener('click', () => editCalendar(button.dataset.calendarEdit)));
     list.querySelectorAll('[data-calendar-delete]').forEach(button => button.addEventListener('click', () => deleteCalendar(button.dataset.calendarDelete)));
   }
+  function syncHolidayTextarea() {
+    const field = $('#planningCalendarHolidays');
+    if (field) field.value = holidayDraft.map(item => `${item.date} | ${item.name}`).join('\n');
+  }
+  function renderHolidayManager() {
+    const list = $('#planningHolidayList');
+    if (!list) return;
+    holidayDraft = [...new Map(holidayDraft.map(item => [item.date, { date: item.date, name: String(item.name || '').trim() }])).values()]
+      .filter(item => /^\d{4}-\d{2}-\d{2}$/.test(item.date) && item.name).sort((a,b) => a.date.localeCompare(b.date));
+    syncHolidayTextarea();
+    $('#planningHolidayCount').textContent = `${holidayDraft.length} holiday${holidayDraft.length === 1 ? '' : 's'}`;
+    const yearSelect = $('#planningHolidayYear');
+    const selectedYear = yearSelect.value || 'all';
+    const years = [...new Set(holidayDraft.map(item => item.date.slice(0,4)))].sort();
+    yearSelect.innerHTML = '<option value="all">All years</option>' + years.map(year => `<option value="${year}">${year}</option>`).join('');
+    yearSelect.value = years.includes(selectedYear) ? selectedYear : 'all';
+    const visible = holidayDraft.filter(item => yearSelect.value === 'all' || item.date.startsWith(`${yearSelect.value}-`));
+    list.innerHTML = visible.length ? visible.map(item => `
+      <article class="planning-holiday-item"><div class="planning-holiday-item-date"><strong>${esc(fmt(item.date))}</strong><span>${esc(item.date)}</span></div>
+      <div class="planning-holiday-item-name">${esc(item.name)}</div><button type="button" class="planning-holiday-remove" data-holiday-remove="${esc(item.date)}" aria-label="Remove holiday">×</button></article>`).join('') : '<div class="planning-holiday-empty">No holidays for this year.</div>';
+    $('#planningHolidayClear').hidden = holidayDraft.length === 0;
+    list.querySelectorAll('[data-holiday-remove]').forEach(button => button.addEventListener('click', () => {
+      holidayDraft = holidayDraft.filter(item => item.date !== button.dataset.holidayRemove);
+      renderHolidayManager();
+    }));
+  }
+  function renderHolidaySelectedDates() {
+    const wrap = $('#planningHolidaySelectedDates');
+    if (!wrap) return;
+    const dates = [...holidayMultipleDates].sort();
+    wrap.hidden = $('#planningHolidayMode').value !== 'multiple' || !dates.length;
+    wrap.innerHTML = dates.map(date => `<span class="planning-holiday-chip">${esc(fmt(date))}<button type="button" data-holiday-date-remove="${esc(date)}" aria-label="Remove date">×</button></span>`).join('');
+    wrap.querySelectorAll('[data-holiday-date-remove]').forEach(button => button.addEventListener('click', () => {
+      holidayMultipleDates.delete(button.dataset.holidayDateRemove);
+      renderHolidaySelectedDates();
+    }));
+  }
+  function setHolidayMode() {
+    const mode = $('#planningHolidayMode').value;
+    $('#planningHolidaySingleFields').hidden = mode !== 'single';
+    $('#planningHolidayRangeFields').hidden = mode !== 'range';
+    $('#planningHolidayMultipleFields').hidden = mode !== 'multiple';
+    $('#planningHolidayHint').textContent = mode === 'single' ? 'Pilih satu tarikh untuk cuti sehari.' :
+      mode === 'range' ? 'Pilih tarikh mula dan akhir. Semua hari di antaranya akan ditambah secara automatik.' :
+      'Tambah beberapa tarikh berlainan untuk nama cuti yang sama.';
+    renderHolidaySelectedDates();
+  }
+  function addHolidayEntries(dates) {
+    const name = $('#planningHolidayName').value.trim();
+    if (!name) { $('#planningCalendarMessage').textContent = 'Please enter a holiday name.'; $('#planningHolidayName').focus(); return; }
+    if (!dates.length) { $('#planningCalendarMessage').textContent = 'Please select at least one valid holiday date.'; return; }
+    const byDate = new Map(holidayDraft.map(item => [item.date, item]));
+    dates.forEach(date => byDate.set(date, { date, name }));
+    holidayDraft = [...byDate.values()];
+    holidayMultipleDates.clear();
+    ['planningHolidayName','planningHolidayDate','planningHolidayStart','planningHolidayEnd','planningHolidayMultipleDate'].forEach(id => { $(`#${id}`).value = ''; });
+    $('#planningCalendarMessage').textContent = `${dates.length} date(s) added. Remember to save the calendar.`;
+    renderHolidayManager();
+    renderHolidaySelectedDates();
+  }
   function resetCalendarForm() {
     $('#planningCalendarForm').reset();
     $('#planningCalendarId').value = '';
+    holidayDraft = []; holidayMultipleDates.clear(); renderHolidayManager(); setHolidayMode();
     $('#planningCalendarMessage').textContent = '';
     $('#planningSaveCalendar').textContent = '＋ Create Calendar';
     $('#planningCancelCalendarEdit').hidden = true;
@@ -632,7 +712,7 @@ window.loadPlanningCalendar = function () {
           input.disabled = !checkbox.checked;
         });
       });
-      $('#planningCalendarHolidays').value = (calendar.holidays || []).map(item => `${item.date} | ${item.name}`).join('\n');
+      holidayDraft = (calendar.holidays || []).map(item => ({ date: String(item.date).slice(0,10), name: item.name })); holidayMultipleDates.clear(); renderHolidayManager(); setHolidayMode();
       $('#planningCalendarMessage').textContent = `Editing calendar — ${calendar.calendar_name}`;
       $('#planningSaveCalendar').textContent = 'Save Changes';
       $('#planningCancelCalendarEdit').hidden = false;
@@ -2056,6 +2136,29 @@ window.loadPlanningCalendar = function () {
   calendarsModal.querySelectorAll('.planning-calendar-day-row input[type="checkbox"]').forEach(checkbox => checkbox.addEventListener('change', () => {
     checkbox.closest('.planning-calendar-day-row').querySelectorAll('[data-time]').forEach(input => { input.disabled = !checkbox.checked; });
   }));
+  $('#planningHolidayMode').addEventListener('change', setHolidayMode);
+  $('#planningHolidayYear').addEventListener('change', renderHolidayManager);
+  $('#planningHolidayAddDate').addEventListener('click', () => {
+    const date = $('#planningHolidayMultipleDate').value;
+    if (!date) { $('#planningCalendarMessage').textContent = 'Choose a date first.'; return; }
+    holidayMultipleDates.add(date); $('#planningHolidayMultipleDate').value = ''; renderHolidaySelectedDates();
+  });
+  $('#planningHolidayAdd').addEventListener('click', () => {
+    const mode = $('#planningHolidayMode').value;
+    if (mode === 'single') addHolidayEntries([$('#planningHolidayDate').value].filter(Boolean));
+    else if (mode === 'range') {
+      const start = dateOnly($('#planningHolidayStart').value), end = dateOnly($('#planningHolidayEnd').value);
+      if (!start || !end || end < start) { $('#planningCalendarMessage').textContent = 'Please enter a valid start and end date.'; return; }
+      const dates = [];
+      for (let date = new Date(start); date <= end; date.setDate(date.getDate()+1)) dates.push(iso(date));
+      if (dates.length > 366) { $('#planningCalendarMessage').textContent = 'A single holiday range cannot exceed 366 days.'; return; }
+      addHolidayEntries(dates);
+    } else addHolidayEntries([...holidayMultipleDates]);
+  });
+  $('#planningHolidayClear').addEventListener('click', () => {
+    if (!holidayDraft.length || !confirm('Remove all holidays from this calendar?')) return;
+    holidayDraft = []; holidayMultipleDates.clear(); renderHolidayManager(); renderHolidaySelectedDates();
+  });
   $('#planningCalendarForm').addEventListener('submit', async event => {
     event.preventDefault();
     const calendarId = $('#planningCalendarId').value;
@@ -2065,9 +2168,7 @@ window.loadPlanningCalendar = function () {
       const values = Object.fromEntries([...row.querySelectorAll('[data-time]')].map(input => [input.dataset.time, input.value]));
       return { day_of_week: Number(row.dataset.calendarDay), ...values };
     });
-    const holidays = $('#planningCalendarHolidays').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
-      const parts = line.split('|'); return { date: (parts.shift() || '').trim(), name: parts.join('|').trim() };
-    });
+    const holidays = holidayDraft.map(item => ({ date: item.date, name: item.name }));
     const payload = { calendar_name: $('#planningCalendarName').value.trim(), description: $('#planningCalendarDescription').value.trim(), working_days, weekly_schedule, holidays };
     if (!working_days.length) { $('#planningCalendarMessage').textContent = 'Select at least one working day.'; return; }
     try {
