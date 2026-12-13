@@ -16,9 +16,9 @@ const parseUser = async (req, res, next) => {
 
     // Validate the database-backed verification status for protected pages and APIs.
     // Public static assets do not need a database query.
-    const needsVerifiedAccount = req.path === '/dashboard.html' || req.path.startsWith('/api/');
+    const needsVerifiedAccount = true; // Also validate mounted router paths.
     if (needsVerifiedAccount) {
-      const [rows] = await pool.query('SELECT email_verified, auth_version FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+      const [rows] = await pool.query('SELECT email_verified, auth_version, company_id, is_admin FROM users WHERE id = ? LIMIT 1', [req.user.id]);
       if (!rows.length || Number(rows[0].email_verified) !== 1 ||
           Number(req.user.auth_version) !== Number(rows[0].auth_version)) {
         req.user = null;
@@ -28,6 +28,9 @@ const parseUser = async (req, res, next) => {
           sameSite: 'Strict',
           path: '/'
         });
+      } else {
+        req.user.company_id = rows[0].company_id;
+        req.user.is_admin = Number(rows[0].is_admin) === 1 ? 1 : null;
       }
     }
     return next();

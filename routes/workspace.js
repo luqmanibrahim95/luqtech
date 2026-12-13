@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const router = express.Router();
 const pool = require('../db/db');
+const access = require('./workspace_access');
 
 const STORAGE_DIR = path.join(__dirname, '..', 'storage', 'workspace');
 fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -58,7 +59,7 @@ async function getAccessibleFolder(user, menuId) {
      FROM sidebar_menus WHERE id = ? AND menu_type = 'folder' AND is_active = 1`,
     [menuId]
   );
-  if (!rows.length || !canAccessMenu(user, rows[0])) return null;
+  if (!rows.length || !await access.allowed(pool,user,menuId)) return null;
   return rows[0];
 }
 
@@ -83,7 +84,7 @@ router.get('/:menuId', async (req, res) => {
        WHERE parent_id = ? AND menu_type = 'folder' AND is_active = 1
        ORDER BY sort_order, id`, [menuId]
     );
-    const visibleFolders = folders.filter(item => canAccessMenu(user, item));
+    const visibleFolders = []; for(const item of folders) if(await access.allowed(pool,user,item.id)) visibleFolders.push(item);
     const [items] = await pool.query(
       `SELECT id, item_type, item_name, mime_type, file_size, created_at, updated_at
        FROM workspace_items WHERE menu_id = ? ORDER BY item_type, item_name`, [menuId]
@@ -115,11 +116,7 @@ router.put('/items/:itemId/move', async (req, res) => {
     );
     if (!itemRows.length) return res.status(404).json({ success: false, message: 'Fail atau nota tidak dijumpai.' });
     const item = itemRows[0];
-    if (!canAccessMenu(user, {
-      menu_scope: item.source_scope,
-      company_id: item.source_company_id,
-      user_id: item.source_user_id
-    })) return res.status(404).json({ success: false, message: 'Item tidak dijumpai atau tiada akses.' });
+    if (!await access.allowed(pool,user,item.menu_id)) return res.status(404).json({ success: false, message: 'Item tidak dijumpai atau tiada akses.' });
 
     const destination = await getAccessibleFolder(user, destinationId);
     if (!destination) return res.status(404).json({ success: false, message: 'Folder destinasi tidak dijumpai atau tiada akses.' });
@@ -131,7 +128,7 @@ router.put('/items/:itemId/move', async (req, res) => {
     if (!sameWorkspace) {
       return res.status(403).json({ success: false, message: 'Item hanya boleh dipindahkan dalam Workspace yang sama.' });
     }
-    if (item.source_scope === 'company' && Number(user.is_admin) !== 1 && user.is_admin !== true) {
+    if (item.source_scope === 'company' && (!await access.manageable(pool,user,item.menu_id) || !await access.manageable(pool,user,destinationId))) {
       return res.status(403).json({ success: false, message: 'Hanya admin syarikat boleh memindahkan item dalam Company Workspace.' });
     }
     if (Number(item.menu_id) === destinationId) {
@@ -216,16 +213,12 @@ router.get('/note/:itemId', async (req, res) => {
     if (!user) return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
     const itemId = Number(req.params.itemId);
     const [rows] = await pool.query(
-      `SELECT wi.id, wi.item_name, wi.note_content, sm.company_id AS folder_company_id,
+      `SELECT wi.id, wi.menu_id, wi.item_name, wi.note_content, sm.company_id AS folder_company_id,
               sm.user_id AS folder_user_id, sm.menu_scope
        FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id
        WHERE wi.id = ? AND wi.item_type = 'note'`, [itemId]
     );
-    if (!rows.length || !canAccessMenu(user, {
-      menu_scope: rows[0].menu_scope,
-      company_id: rows[0].folder_company_id,
-      user_id: rows[0].folder_user_id
-    })) return res.status(404).json({ success: false, message: 'Nota tidak dijumpai.' });
+    if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).json({ success: false, message: 'Nota tidak dijumpai.' });
     res.json({ success: true, note: rows[0] });
   } catch (err) { return safeError(res, err, 'Gagal membuka nota.'); }
 });
@@ -242,11 +235,7 @@ router.get('/preview/:itemId', async (req, res) => {
        FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id
        WHERE wi.id = ? AND wi.item_type = 'file' AND sm.is_active = 1`, [itemId]
     );
-    if (!rows.length || !canAccessMenu(user, {
-      menu_scope: rows[0].menu_scope,
-      company_id: rows[0].folder_company_id,
-      user_id: rows[0].folder_user_id
-    })) return res.status(404).send('Fail tidak dijumpai.');
+    if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).send('Fail tidak dijumpai.');
     if (rows[0].mime_type !== 'application/pdf') return res.status(415).send('Preview tersedia untuk fail PDF sahaja.');
     const filePath = path.join(STORAGE_DIR, path.basename(rows[0].storage_path || ''));
     if (!fs.existsSync(filePath)) return res.status(404).send('Fail fizikal tidak dijumpai.');
@@ -274,11 +263,7 @@ router.get('/download/:itemId', async (req, res) => {
        FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id
        WHERE wi.id = ? AND wi.item_type = 'file' AND sm.is_active = 1`, [itemId]
     );
-    if (!rows.length || !canAccessMenu(user, {
-      menu_scope: rows[0].menu_scope,
-      company_id: rows[0].folder_company_id,
-      user_id: rows[0].folder_user_id
-    })) return res.status(404).send('Fail tidak dijumpai.');
+    if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).send('Fail tidak dijumpai.');
     const filePath = path.join(STORAGE_DIR, path.basename(rows[0].storage_path || ''));
     if (!fs.existsSync(filePath)) return res.status(404).send('Fail fizikal tidak dijumpai.');
     res.download(filePath, rows[0].file_name || rows[0].item_name);
@@ -295,12 +280,8 @@ router.delete('/items/:itemId', async (req, res) => {
       `SELECT wi.*, sm.company_id AS folder_company_id, sm.user_id AS folder_user_id, sm.menu_scope
        FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id WHERE wi.id = ?`, [itemId]
     );
-    if (!rows.length || !canAccessMenu(user, {
-      menu_scope: rows[0].menu_scope,
-      company_id: rows[0].folder_company_id,
-      user_id: rows[0].folder_user_id
-    })) return res.status(404).json({ success: false, message: 'Item tidak dijumpai.' });
-    if (rows[0].menu_scope === 'company' && Number(user.is_admin) !== 1 && user.is_admin !== true) {
+    if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).json({ success: false, message: 'Item tidak dijumpai.' });
+    if (rows[0].menu_scope === 'company' && !await access.manageable(pool,user,rows[0].menu_id)) {
       return res.status(403).json({ success: false, message: 'Hanya admin syarikat boleh memadam item dalam Company Workspace.' });
     }
     await pool.query('DELETE FROM workspace_items WHERE id = ?', [itemId]);

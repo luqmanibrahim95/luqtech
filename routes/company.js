@@ -238,40 +238,54 @@ router.get('/company-members', async (req, res) => {
   }
 });
 
-// POST /api/remove-member → hanya admin boleh keluarkan staf dari syarikat
-router.post('/remove-member', async (req, res) => {
-  const { user_id } = req.body;
-  const admin = req.user;
-
-  if (!admin || !admin.is_admin || !admin.company_id) {
-    return res.status(403).json({ success: false, message: 'Akses ditolak.' });
-  }
-
+// Offboarding: never delete user accounts, menus or files.
+const { treeManage } = require('./workspace_access');
+async function offboard(req, res, demote) {
+  const actor = req.user;
+  const targetId = String(req.body.user_id || '');
+  if (!actor || Number(actor.is_admin) !== 1 || !actor.company_id)
+    return res.status(403).json({success:false,message:'Akses ditolak.'});
+  if (!/^\d+$/.test(targetId) || targetId === String(actor.id))
+    return res.status(400).json({success:false,message:'Invalid target or self-offboarding.'});
+  let c;
   try {
-    // Pastikan user tu bukan admin lain, dan dari syarikat yang sama
-    const [rows] = await pool.query(
-      `SELECT id FROM users WHERE id = ? AND company_id = ? AND is_admin = 0`,
-      [user_id, admin.company_id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Pengguna tidak sah atau tidak boleh dikeluarkan.' });
+    c = await pool.getConnection();
+    await c.beginTransaction();
+    const [users] = await c.query('SELECT id, company_id, is_admin, status FROM users WHERE company_id=? ORDER BY id FOR UPDATE',[actor.company_id]);
+    const admins = users.filter(u=>Number(u.is_admin)===1 && u.status==='active');
+    const target = users.find(u=>String(u.id)===targetId);
+    if (!admins.some(u=>String(u.id)===String(actor.id)) || !target || (Number(target.is_admin)===1)!==demote)
+      throw Object.assign(Error('Invalid member or administrator permission.'),{status:403});
+    const remaining = admins.filter(u=>String(u.id)!==targetId);
+    if (!remaining.length) throw Object.assign(Error('At least one active administrator is required.'),{status:409});
+    const [menus] = await c.query("SELECT * FROM sidebar_menus WHERE company_id=? AND menu_scope='company' FOR UPDATE",[actor.company_id]);
+    const map = new Map(menus.map(m=>[String(m.id),m]));
+    const blocked = menus.filter(m=>!remaining.some(u=>treeManage(u,m,map)));
+    if (blocked.length) throw Object.assign(Error('Folder handover required. Assign another administrator in Manage Workspace first: '+blocked.map(m=>m.menu_name).join(', ')),{status:409});
+    for (const m of menus) {
+      const managers = JSON.parse(m.manage_targets || '[]').map(String);
+      const viewers = JSON.parse(m.access_targets || '[]').map(String);
+      if (managers.includes(targetId)) await c.query('UPDATE sidebar_menus SET manage_targets=? WHERE id=? AND company_id=?',[JSON.stringify(managers.filter(id=>id!==targetId)),m.id,actor.company_id]);
+      if (!demote && m.access_visibility==='members' && viewers.includes(targetId)) await c.query('UPDATE sidebar_menus SET access_targets=? WHERE id=? AND company_id=?',[JSON.stringify(viewers.filter(id=>id!==targetId)),m.id,actor.company_id]);
     }
-
-    await pool.query(`UPDATE users SET company_id = NULL WHERE id = ?`, [user_id]);
-    res.json({ success: true });
-  } catch (err) {
-    console.error('Error remove-member:', err);
-    res.status(500).json({ success: false, message: 'Ralat server.' });
-  }
-});
+    await c.query(demote ? 'UPDATE users SET is_admin=NULL, auth_version=COALESCE(auth_version,0)+1 WHERE id=? AND company_id=?' : 'UPDATE users SET company_id=NULL, is_admin=NULL, auth_version=COALESCE(auth_version,0)+1 WHERE id=? AND company_id=?',[targetId,actor.company_id]);
+    await c.commit();
+    res.json({success:true});
+  } catch(err) {
+    if(c) await c.rollback();
+    console.error('Offboarding:',err);
+    res.status(err.status || 500).json({success:false,message:err.status?err.message:'Offboarding failed. No changes committed.'});
+  } finally { if(c) c.release(); }
+}
+router.post('/remove-member',(req,res)=>offboard(req,res,false));
+router.post('/demote-admin',(req,res)=>offboard(req,res,true));
 
 // POST /api/promote-admin → naik taraf pengguna kepada admin (oleh admin)
 router.post('/promote-admin', async (req, res) => {
   const { user_id } = req.body;
   const admin = req.user;
 
-  if (!admin || !admin.is_admin || !admin.company_id) {
+  if (!admin || Number(admin.is_admin) !== 1 || !admin.company_id) {
     return res.status(403).json({ success: false, message: 'Akses ditolak.' });
   }
 

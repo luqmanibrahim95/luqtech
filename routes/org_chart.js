@@ -59,14 +59,21 @@ router.get('/get', async (req, res) => {
   try {
     const [rows] = await pool.query(
       `SELECT oc.*, CONCAT(u.first_name, ' ', u.last_name) AS fullname,
-              u.profile_picture, u.is_admin
+              u.profile_picture, u.is_admin,
+              CASE WHEN manager.id IS NULL THEN NULL
+                   ELSE oc.parent_user_id END AS active_parent_user_id
        FROM org_chart oc
-       JOIN users u ON u.id = oc.user_id
+       JOIN users u ON u.id = oc.user_id AND u.company_id = oc.company_id
+       LEFT JOIN users manager ON manager.id = oc.parent_user_id
+                              AND manager.company_id = oc.company_id
        WHERE oc.company_id = ?`,
       [currentUser.company_id]
     );
 
-    res.json({ success: true, data: rows });
+    const data = rows.map(({ active_parent_user_id, ...row }) => ({
+      ...row, parent_user_id: active_parent_user_id
+    }));
+    res.json({ success: true, data });
   } catch (err) {
     console.error('Ralat ambil carta organisasi:', err);
     res.status(500).json({ success: false, message: "Ralat server." });

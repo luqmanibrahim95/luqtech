@@ -100,13 +100,13 @@ function renderCompanyMembers(members, departments, currentUser) {
       ? '<span class="cm-role cm-role-admin">Administrator</span>'
       : '<span class="cm-role cm-role-staff">Staff</span>';
 
-    const actions = !isAdmin && !isSelf ? `
+    const actions = Number(currentUser.is_admin) === 1 && !isAdmin && !isSelf ? `
       <button class="cm-btn cm-btn-secondary cm-promote-btn" type="button" onclick="promoteToAdmin(${id})" title="Jadikan administrator">
         <span aria-hidden="true">↑</span> Promote to Admin
       </button>
       <button class="cm-btn cm-btn-danger-ghost" type="button" onclick="removeMember(${id})" title="Keluarkan ahli" aria-label="Keluarkan ${safeName}">
         <span aria-hidden="true">×</span>
-      </button>` : (isSelf ? '<span class="cm-self-label">You</span>' : '');
+      </button>` : (isSelf ? '<span class="cm-self-label">You</span>' : (isAdmin && Number(currentUser.is_admin) === 1 ? `<button class="cm-btn cm-btn-secondary" type="button" ${adminCount <= 1 ? 'disabled' : ''} onclick="demoteAdmin(${id})">↓ Demote to Staff</button>` : ''));
 
     const searchText = companyMembersEscape(`${name} ${member.email || ''} ${member.position || ''} ${member.department_name || ''} ${member.id}`.toLowerCase());
 
@@ -114,7 +114,7 @@ function renderCompanyMembers(members, departments, currentUser) {
       <article class="cm-member-card" data-member-card data-role="${isAdmin ? 'admin' : 'staff'}" data-search="${searchText}">
         <div class="cm-member-top">
           <div class="cm-member-identity">
-            <div class="cm-avatar">${initials}</div>
+            <div class="cm-avatar" data-cm-avatar-id="${id}">${initials}</div>
             <div class="cm-member-copy">
               <div class="cm-member-name-row"><h3>${safeName}</h3>${roleTag}</div>
               <p>${safeEmail}</p>
@@ -179,6 +179,21 @@ function renderCompanyMembers(members, departments, currentUser) {
       <div class="cm-no-results" id="cmNoResults" hidden><strong>No matching members</strong><span>Try another name, email or filter.</span></div>
     </section>`;
 
+  // Reuse the profile picture returned by the company-scoped member API.
+  const memberById = new Map(members.map(member => [String(Number(member.id)), member]));
+  panel.querySelectorAll('[data-cm-avatar-id]').forEach(avatar => {
+    const picture = memberById.get(avatar.dataset.cmAvatarId)?.profile_picture;
+    if (typeof picture !== 'string' || !picture.trim()) return;
+    let url;
+    try { url = new URL(picture, window.location.origin); } catch { return; }
+    if (url.origin !== window.location.origin || !url.pathname.startsWith('/uploads/profiles/')) return;
+    const img = document.createElement('img');
+    img.alt = '';
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;';
+    img.addEventListener('load', () => avatar.replaceChildren(img), { once: true });
+    img.src = url.href;
+  });
+
   const search = document.getElementById('cmMemberSearch');
   const filter = document.getElementById('cmRoleFilter');
   const applyFilter = () => {
@@ -193,6 +208,8 @@ function renderCompanyMembers(members, departments, currentUser) {
     document.getElementById('cmResultsCount').textContent = `${visible} ${visible === 1 ? 'member' : 'members'}`;
     document.getElementById('cmNoResults').hidden = visible !== 0 || members.length === 0;
   };
+  panel.querySelectorAll('select[id^="department_"]').forEach(n=>n.dataset.original=n.value);
+  window.luqCustomFields?.mountMembers(members, departments);
   search.addEventListener('input', applyFilter);
   filter.addEventListener('change', applyFilter);
 }
@@ -245,7 +262,17 @@ async function saveOrgInfo(userId) {
   const departmentValue = departmentEl.value;
   let parentId = parentEl.value;
 
+  const card=positionEl.closest('[data-member-card]');
+  const saveButton=card.querySelector('.cm-card-footer button');
+  if(saveButton.disabled)return;
+  saveButton.disabled=true;
+  let orgSaved=false;
   try {
+    const custom=window.luqCustomFields?.prepare(card)||[];
+    const departmentChanged=departmentValue!==departmentEl.dataset.original;
+    if(departmentChanged || parentId==='NONE'){
+      if(!confirm('Changing the department or reporting structure may change applicable custom fields. Save organisation information first, then review custom fields?'))return;
+    }
     if (parentId === 'NONE') {
       const data = await companyMembersFetchJson('/api/org-chart/delete', {
         method: 'POST',
@@ -253,7 +280,8 @@ async function saveOrgInfo(userId) {
         body: JSON.stringify({ user_id: userId })
       });
       if (!data.success) throw new Error(data.message || 'Gagal padam dari carta.');
-      setCompanyMemberFeedback(userId, 'Reporting structure removed.');
+      orgSaved=true;
+      alert('Reporting structure removed. Review custom fields after reload; custom edits were not saved.');
       loadCompanyMembers();
       return;
     }
@@ -270,9 +298,21 @@ async function saveOrgInfo(userId) {
       })
     });
     if (!data.success) throw new Error(data.message || 'Gagal simpan maklumat.');
+    orgSaved=true;
+    if(departmentChanged){alert('Organisation saved. Review applicable custom fields after reload; custom edits were not saved.');loadCompanyMembers();return;}
+    await window.luqCustomFields?.save(userId,custom);
     setCompanyMemberFeedback(userId, 'Changes saved successfully.');
   } catch (err) {
     console.error('Save company member failed:', err);
-    setCompanyMemberFeedback(userId, err.message || 'Gagal menyimpan maklumat.', true);
-  }
+    setCompanyMemberFeedback(userId, (orgSaved?'Organisation saved; custom information failed: ':'')+(err.message || 'Gagal menyimpan maklumat.'), true);
+  } finally {saveButton.disabled=false;}
+}
+
+async function demoteAdmin(userId) {
+  if (!confirm('Demote this administrator to Staff? Company documents will be retained. Folder handover may be required.')) return;
+  try {
+    await companyMembersFetchJson('/api/demote-admin', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:userId})});
+    alert('Administrator demoted to Staff.');
+    loadCompanyMembers();
+  } catch(err) { alert(err.message || 'Demotion failed.'); }
 }

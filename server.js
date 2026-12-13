@@ -56,6 +56,7 @@ const planningCalendarRoutes = require('./routes/planning_calendars');
 const sidebarRoutes = require('./routes/sidebar');
 const workspaceRoutes = require('./routes/workspace');
 
+app.use('/api/custom-fields', require('./routes/company_custom_fields'));
 app.use('/api', companyRoutes);
 app.use('/api', authRoutes);
 app.use('/api', planningRoutes);

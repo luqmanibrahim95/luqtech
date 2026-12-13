@@ -131,7 +131,93 @@
   let currentUser = null;
   let editingMenuId = null;
 
-  function showCustomModal(menu = null) {
+  let managedMenus=[], accessDirectory={members:[],departments:[]}, editingRecord=null;
+  const visibility=document.getElementById('workspaceVisibility');
+  const targetBox=document.getElementById('workspaceTargets');
+  const managerMode=document.getElementById('workspaceManageMode'), managerBox=document.getElementById('workspaceManagers');
+  function managerEntries(){return (accessDirectory.members||[]).filter(m=>Number(m.is_admin)===1);}
+  function syncManagerVisibility(){
+    const ids=new Set(customScope.value!=='company'?[]:managerMode.value==='all'?managerEntries().map(m=>String(m.id)):Array.from(managerBox.querySelectorAll("input:checked"),x=>x.value));
+    for(const x of targetBox.querySelectorAll("input[type=checkbox]")){const forced=visibility.value==='members'&&ids.has(x.value);if(forced&&!x.disabled)x.dataset.manual=String(x.checked);if(!forced&&x.disabled)x.checked=x.dataset.manual==='true';if(forced)x.checked=true;x.disabled=forced;x.title=forced?'Folder manager has automatic access':'';}
+    targetBox.refreshSelection?.();
+  }
+  function renderManagers(values=[]){
+    document.getElementById('workspaceManagersWrap').hidden=customScope.value!=='company';
+    managerBox.replaceChildren();managerBox.hidden=customScope.value!=='company'||managerMode.value!=='selected';
+    if(managerBox.hidden){syncManagerVisibility();return;}
+    values=values.map(String).filter(id=>managerEntries().some(m=>String(m.id)===id));
+    if(!values.length){const own=managerEntries().find(m=>String(m.id)===String(currentUser?.id));if(own)values=[String(own.id)];}
+    renderSelectionPanel(managerBox, (accessDirectory.members||[]).filter(m=>Number(m.is_admin)===1), values, 'Search administrator or User ID...', m=>`${m.first_name} ${m.last_name} · LQT-${String(m.id).padStart(6,'0')}`);
+    syncManagerVisibility();
+  }
+  managerMode.addEventListener('change',()=>renderManagers([currentUser?.id]));
+  customScope.addEventListener('change',()=>renderManagers());
+  async function getManageData(){const r=await fetch('/api/sidebar/manage');if(!r.ok)throw Error('Cannot load workspace settings');accessDirectory=await r.json();managedMenus=accessDirectory.menus||[];}
+  function renderTargets(values = []) {
+    const company = customScope.value === 'company';
+    for (const o of visibility.options) o.disabled = !company && !['all', 'hidden'].includes(o.value);
+    if (visibility.selectedOptions[0]?.disabled) visibility.value = 'all';
+    const kind = visibility.value;
+    targetBox.replaceChildren();targetBox.refreshSelection=null;
+    targetBox.hidden = !['members', 'departments'].includes(kind);
+    if (targetBox.hidden) return;
+    renderSelectionPanel(targetBox, accessDirectory[kind]||[], values, kind === 'members' ? 'Search name or User ID...' : 'Search department...', m=>kind === 'members' ? `${m.first_name} ${m.last_name} · LQT-${String(m.id).padStart(6, '0')}` : m.name);
+    syncManagerVisibility();
+  }
+  function renderSelectionPanel(box, entries, values, placeholder, displayName) {
+    const selected = new Set(values.map(String));
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = placeholder;
+    search.setAttribute('aria-label', search.placeholder);
+    const count = document.createElement('div');
+    count.className = 'workspace-target-count';
+    count.setAttribute('aria-live', 'polite');
+    const list = document.createElement('div');
+    list.className = 'workspace-target-list';
+    const rows = [];
+    for (const m of entries) {
+      const label = document.createElement('label');
+      label.className = 'workspace-target-row';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = m.id;
+      checkbox.checked = selected.has(String(m.id));
+      const name = document.createElement('span');
+      name.textContent = displayName(m);
+      label.append(checkbox, name);
+      list.append(label);
+      rows.push({label, checkbox, text: name.textContent.toLowerCase()});
+      checkbox.addEventListener('change', ()=>{refresh();if(box===managerBox)syncManagerVisibility();});
+    }
+    const empty = document.createElement('div');
+    empty.className = 'workspace-target-count';
+    empty.textContent = 'No matching results.';
+    list.append(empty);
+    function refresh() {
+      const query = search.value.trim().toLowerCase();
+      let shown = 0, checked = 0;
+      for (const row of rows) {
+        row.label.hidden = !row.text.includes(query);
+        if (!row.label.hidden) shown++;
+        if (row.checkbox.checked) checked++;
+      }
+      if(box===managerBox)for(const row of rows){row.checkbox.disabled=checked===1&&row.checkbox.checked;row.checkbox.title=row.checkbox.disabled?'At least one administrator is required':'';}
+      count.textContent = `${checked} selected · ${shown} of ${rows.length} shown`;
+      empty.hidden = shown !== 0;
+    }
+    search.addEventListener('input', refresh);
+    search.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+    box.append(search, count, list);
+    box.refreshSelection=refresh;
+    refresh();
+  }
+  visibility.addEventListener('change', () => renderTargets());
+  customScope.addEventListener('change', () => renderTargets());
+  async function showCustomModal(menu = null) {
+    try{await getManageData();}catch(e){alert(e.message);return;}
+    editingRecord=menu;
+
     if (!customBackdrop || !customForm) return;
     editingMenuId = menu ? Number(menu.id) : null;
     customForm.reset();
@@ -152,19 +238,25 @@
       customForm.elements.menu_scope.value = menu.menu_scope;
       customForm.elements.menu_type.value = menu.menu_type;
       customForm.elements.target_url.value = menu.target_url || '';
-      customForm.elements.menu_scope.disabled = true;
+      customForm.elements.menu_scope.disabled = false;
       customForm.elements.menu_type.disabled = true;
     } else {
       customForm.elements.menu_scope.disabled = false;
       customForm.elements.menu_type.disabled = false;
     }
+    managerMode.value=menu?.manage_mode||'all';managerBox.replaceChildren();targetBox.replaceChildren();targetBox.refreshSelection=null;
+    visibility.value=menu?.access_visibility||'all';let values=[];try{values=JSON.parse(menu?.access_targets||'[]')}catch(e){}
+    managerMode.value=menu?.manage_mode||'all';let managers=[];try{managers=JSON.parse(menu?.manage_targets||'[]')}catch{}renderManagers(managers);renderTargets(values);
+    customParent.value=menu?.parent_id||'';customParent.disabled=!!menu;
     customBackdrop.hidden = false;
+    customForm.querySelector(".workspace-edit-body").scrollTop = 0;
     customForm.querySelector('[name="menu_name"]')?.focus();
   }
 
   function hideCustomModal() {
     if (customBackdrop) customBackdrop.hidden = true;
     editingMenuId = null;
+    customParent.disabled=false;
     if (customForm?.elements.menu_scope) customForm.elements.menu_scope.disabled = false;
     if (customForm?.elements.menu_type) customForm.elements.menu_type.disabled = false;
   }
@@ -359,7 +451,7 @@
 
   function setWorkspaceActive(folderId) {
     document.querySelectorAll('.custom-menu-main').forEach(button => {
-      button.classList.toggle('active', Number(button.dataset.folderId) === Number(folderId));
+      button.classList.toggle('active', folderId !== null && Number(button.dataset.folderId) === Number(folderId));
     });
   }
 
@@ -375,6 +467,7 @@
       if (!response.ok || !data.success) throw new Error(data.message || 'Gagal memuatkan folder.');
 
       activeWorkspaceFolderId = id;
+      nav?.querySelectorAll('.sidebar-link').forEach(button => { button.classList.remove('active'); button.removeAttribute('aria-current'); });
       setWorkspaceActive(id);
       renderWorkspace(data);
     } catch (error) {
@@ -800,7 +893,7 @@
         dropdown.addEventListener('click', event => event.stopPropagation());
         dropdown.append(edit, remove);
         actions.append(more, dropdown);
-        row.appendChild(actions);
+        if(menu.can_manage) row.appendChild(actions);
         wrapper.appendChild(row);
 
 
@@ -935,6 +1028,41 @@
     customMenuMoreBtn.setAttribute('aria-expanded', String(willOpen));
   });
 
+  const manageButton=document.createElement('button');manageButton.type='button';manageButton.className='add-custom-menu';manageButton.textContent='⚙ Manage Workspace';customMenuDropdown.append(manageButton);
+  manageButton.addEventListener('click', async () => {
+    closeCustomMenuDropdown();
+    try {
+      await getManageData();
+      if (document.querySelector('.workspace-manager-backdrop')) return;
+      const el = (tag, cls, value) => { const n = document.createElement(tag); if(cls) n.className=cls; if(value != null) n.textContent=value; return n; };
+      const overlay=el('div','custom-menu-backdrop workspace-manager-backdrop');
+      const panel=el('section','custom-menu-modal workspace-manager');
+      panel.setAttribute('role','dialog'); panel.setAttribute('aria-modal','true'); panel.setAttribute('aria-labelledby','workspace-manager-title');
+      const head=el('div','wm-head'), heading=el('div');
+      const title=el('h2',null,'Manage Workspace'); title.id='workspace-manager-title';
+      heading.append(title,el('p',null,'Manage your folders, ownership and visibility.'));
+      const close=el('button','custom-menu-close','×'); close.type='button'; close.setAttribute('aria-label','Close'); head.append(heading,close);
+      const records=managedMenus.filter(m=>Number(m.is_active)===1);
+      const map=new Map(records.map(m=>[String(m.id),m]));
+      const path=m=>{const names=[], seen=new Set([String(m.id)]); let p=m; while(p.parent_id!=null){const id=String(p.parent_id); if(seen.has(id))break; seen.add(id); p=map.get(id); if(!p)break; names.unshift(p.menu_name);} return names;};
+      const hidden=m=>m.access_visibility==='hidden'||(()=>{let p=m;const seen=new Set();while(p.parent_id!=null){const id=String(p.parent_id);if(seen.has(id))break;seen.add(id);p=map.get(id);if(!p)break;if(p.access_visibility==='hidden')return true;}return false;})();
+      const stats=el('div','wm-stats');
+      for(const [label,count] of [['Total menus',records.length],['Not hidden',records.filter(m=>!hidden(m)).length],['Hidden',records.filter(hidden).length]]){const tile=el('div','wm-stat');tile.append(el('span',null,label),el('strong',null,count));stats.append(tile);}
+      const controls=el('div','wm-controls'); const search=el('input','wm-search');search.type='search';search.placeholder='Search name or folder path...';search.setAttribute('aria-label','Search workspace');
+      const filter=el('select','wm-filter');filter.setAttribute('aria-label','Filter visibility');for(const [v,t] of [['all','All menus'],['visible','Not hidden'],['hidden','Hidden']]){const o=el('option',null,t);o.value=v;filter.append(o);}
+      controls.append(search,filter);const count=el('div','wm-count');count.setAttribute('aria-live','polite');const list=el('div','wm-list');
+      const labels={all:'All members',admin:'Administrators only',members:'Selected members',departments:'Selected departments',hidden:'Hidden'};
+      const dismiss=(restoreFocus=true)=>{document.removeEventListener('keydown',key);overlay.remove();if(restoreFocus)customMenuMoreBtn?.focus();};
+      function key(e){if(e.key==='Escape'){e.preventDefault();dismiss();}else if(e.key==='Tab'){const nodes=[...panel.querySelectorAll('button,input,select')].filter(n=>!n.disabled);const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}
+      function render(){list.replaceChildren();const q=search.value.trim().toLowerCase();const rows=records.filter(m=>(filter.value==='all'||(filter.value==='hidden'?hidden(m):!hidden(m)))&&[m.menu_name,...path(m)].join(' / ').toLowerCase().includes(q)).sort((a,b)=>[...path(a),a.menu_name].join('/').localeCompare([...path(b),b.menu_name].join('/')));count.textContent=`${rows.length} of ${records.length} menus`;
+        if(!rows.length){list.append(el('div','wm-empty','No matching workspace menus.'));return;}
+        for(const m of rows){const row=el('div','wm-row'), icon=el('span','wm-icon',m.menu_type==='folder'?'📁':'↗');icon.setAttribute('aria-hidden','true');const info=el('div','wm-info');const ancestors=path(m);info.append(el('strong',null,m.menu_name),el('small',null,ancestors.length?ancestors.join(' / '):'Workspace root'));const badges=el('div','wm-badges');badges.append(el('span','wm-tag',m.menu_scope==='company'?'Company':'Personal'));const status=m.access_visibility==='hidden'?'Hidden':hidden(m)?'Hidden by parent':m.menu_scope==='personal'?'Only me':labels[m.access_visibility]||m.access_visibility;badges.append(el('span',hidden(m)?'wm-tag wm-hidden':'wm-tag wm-access',status));const edit=el('button','wm-edit',m.access_visibility==='hidden'?'Restore / Edit':'Edit');edit.type='button';edit.onclick=()=>{dismiss(false);showCustomModal(m);};row.append(icon,info,badges,edit);list.append(row);}
+      }
+      search.addEventListener('input',render);filter.addEventListener('change',render);close.onclick=()=>dismiss();overlay.addEventListener('click',e=>{if(e.target===overlay)dismiss();});
+      const foot=el('div','wm-foot','To restore a hidden menu, select Restore / Edit and choose its visibility. Hidden parent folders must also be restored.');
+      panel.append(head,stats,controls,count,list,foot);overlay.append(panel);document.body.append(overlay);document.addEventListener('keydown',key);render();search.focus();
+    } catch(e){alert(e.message);}
+  });
   document.getElementById('addCustomMenuBtn')?.addEventListener('click', () => {
     closeCustomMenuDropdown();
     showCustomModal();
@@ -973,6 +1101,20 @@
   customType?.addEventListener('change', updateCustomForm);
   customScope?.addEventListener('change', updateCustomForm);
 
+  function confirmWorkspaceChange(old,payload,transfer){
+    return new Promise(resolve=>{
+      const dialog=document.createElement('dialog');dialog.className='workspace-transfer-dialog';
+      const heading=document.createElement('h2');heading.textContent=transfer?'Transfer Ownership':'Change Visibility';
+      const detail=document.createElement('p');detail.textContent=old.menu_name+' · '+old.menu_scope+' → '+payload.menu_scope+' · '+payload.access_visibility;
+      const warning=document.createElement('p');warning.textContent=transfer&&payload.menu_scope==='company'?'All files, notes and subfolders will become company property. Existing files are retained. Hidden subfolders remain hidden. Other members may gain access according to visibility. Transfer back to Personal is restricted.':'This change may affect access for other users and subfolders. Existing files are retained.';
+      const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' I understand the implications of this change.'));
+      const actions=document.createElement('div');actions.className='workspace-transfer-actions';
+      const cancel=document.createElement('button'),ok=document.createElement('button');cancel.textContent='Cancel';ok.textContent=transfer?'Transfer Ownership':'Confirm Change';ok.disabled=true;check.onchange=()=>{ok.disabled=!check.checked;};
+      actions.append(cancel,ok);dialog.append(heading,detail,warning,label,actions);document.body.append(dialog);
+      let accepted=false;cancel.onclick=()=>dialog.close();ok.onclick=()=>{accepted=true;dialog.close();};dialog.addEventListener('close',()=>{dialog.remove();resolve(accepted);},{once:true});dialog.showModal();
+    });
+  }
+
   customForm?.addEventListener('submit', async event => {
     event.preventDefault();
     customMessage.textContent = '';
@@ -980,11 +1122,23 @@
     const payload = Object.fromEntries(formData.entries());
     const isEditing = editingMenuId !== null;
     if (isEditing) {
-      const existingMenu = customMenus.find(menu => Number(menu.id) === Number(editingMenuId));
+      const existingMenu = editingRecord;
       payload.menu_type = existingMenu?.menu_type || 'folder';
       payload.target_url = payload.menu_type === 'link' ? (payload.target_url || '').trim() : null;
     } else {
       payload.target_url = payload.menu_type === 'link' ? (payload.target_url || '').trim() : null;
+    }
+    payload.manage_targets=Array.from(managerBox.querySelectorAll("input:checked"),x=>x.value);
+    payload.access_targets=Array.from(targetBox.querySelectorAll('input:checked'),x=>x).filter(x=>!x.disabled||x.dataset.manual==='true').map(x=>x.value);
+    if(payload.menu_scope==='company'&&payload.manage_mode==='selected'&&!payload.manage_targets.length){customMessage.textContent='Select at least one administrator.';return;}
+    if(isEditing){
+      const old=editingRecord;
+      const transfer=payload.menu_scope!==old.menu_scope;
+      const changed=transfer||payload.manage_mode!==(old.manage_mode||'all')||JSON.stringify(payload.manage_targets.map(String).sort())!==JSON.stringify(JSON.parse(old.manage_targets||'[]').map(String).sort())||payload.access_visibility!==old.access_visibility||JSON.stringify(payload.access_targets.map(String).sort())!==JSON.stringify((()=>{try{return JSON.parse(old.access_targets||'[]').map(String).sort()}catch{return []}})());
+      if(changed){
+        if(!await confirmWorkspaceChange(old,payload,transfer))return;
+        if(transfer)payload.confirm_ownership_transfer=true;
+      }
     }
     try {
       const response = await fetch(isEditing ? `/api/sidebar/update/${editingMenuId}` : '/api/sidebar/add', {
@@ -996,16 +1150,37 @@
       if (!response.ok) throw new Error(result.message || 'Gagal menyimpan menu.');
       await loadCustomMenus();
       hideCustomModal();
+      if(activeWorkspaceFolderId && !customMenus.some(m=>String(m.id)===String(activeWorkspaceFolderId))){activeWorkspaceFolderId=null;mainContent.textContent='Folder is no longer visible.';}
     } catch (error) {
       customMessage.textContent = error.message;
     }
   });
 
   const nav = document.getElementById('sidebarNav');
-  nav?.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-action]');
-    if (!button) return;
+  const companyActions = new Set(['overview','companyinfo','orgchart','joinrequests','members','departments']);
+  const adminActions = new Set(['joinrequests','members','departments']);
+  function setCentre(companyMode) {
+    document.getElementById('workspaceSystemNav').hidden = companyMode;
+    document.getElementById('companyCentreNav').hidden = !companyMode;
+    document.querySelector('.workspace-sidebar-section').hidden = companyMode;
+    document.querySelector('.sidebar-footer-label').textContent = companyMode ? 'LUQTECH Company Centre' : 'LUQTECH Workspace';
+    sidebar.setAttribute('aria-label', companyMode ? 'Company Management navigation' : 'Navigasi utama');
+    sidebar.scrollTop = 0;
+  }
+  function showCompanyOverview() {
+    const links = [ ['companyinfo','Maklumat Syarikat','Profil dan maklumat syarikat.','▦'], ['orgchart','Carta Organisasi','Struktur organisasi syarikat.','⌘'] ];
+    if (currentUser.is_admin) links.push(['departments','Jabatan','Urus jabatan dan identiti warna.','▱'],['members','Ahli Syarikat','Urus ahli syarikat.','♧'],['joinrequests','Permintaan Sertai','Semak permohonan menyertai syarikat.','⇩']);
+    mainContent.innerHTML = `<section class="cc-page"><header><div class="cc-eyebrow">COMPANY MANAGEMENT / GENERAL</div><h1>Company Overview</h1><p>Urus organisasi dan maklumat syarikat anda.</p></header><div class="cc-company"><span class="cc-icon" aria-hidden="true">▦</span><div><small>COMPANY WORKSPACE</small><h2>${escapeWorkspaceHtml(currentUser.company_name || 'Syarikat')}</h2><p>${currentUser.is_admin ? 'Administrator' : 'Company member'}</p></div></div><h2 class="cc-heading">Quick access</h2><div class="cc-grid">${links.map(([action,label,description,icon])=>`<button type="button" class="cc-tile" data-centre-action="${action}"><span class="cc-icon" aria-hidden="true">${icon}</span><strong>${label}</strong><span>${description}</span><span class="cc-arrow" aria-hidden="true">→</span></button>`).join('')}</div></section>`;
+    mainContent.querySelectorAll('[data-centre-action]').forEach(button => button.addEventListener('click',()=>navigate(button.dataset.centreAction)));
+  }
+  function navigate(action) {
+    if (!currentUser) return;
+    if (action === 'companycentre') action = 'overview';
+    if (action === 'backworkspace') action = 'planning';
+    if (companyActions.has(action) && !currentUser.company_id) return;
+    if (adminActions.has(action) && !currentUser.is_admin) return;
     const actions = {
+      overview: showCompanyOverview,
       procedure: () => window.loadProcedureList?.(),
       forms: () => window.loadFormList?.(),
       planning: () => window.loadPlanningCalendar?.(),
@@ -1014,12 +1189,30 @@
       members: () => window.loadCompanyMembers?.(),
       departments: () => window.loadDepartmentPanel?.(),
       searchcompany: () => window.loadSearchCompanyModule?.(),
-      companyinfo: () => window.loadSyarikatInfo?.()
+      companyinfo: () => window.loadSyarikatInfo?.(),
+      profile: () => window.openProfile?.()
     };
-    actions[button.dataset.action]?.();
-    nav.querySelectorAll('.sidebar-link').forEach(item => item.classList.remove('active'));
-    button.classList.add('active');
+    if (!actions[action]) return;
+    setCentre(companyActions.has(action));
+    activeWorkspaceFolderId = null;
+    setWorkspaceActive(null);
+    nav.querySelectorAll('.sidebar-link').forEach(item => {
+      const active = item.dataset.action === action;
+      item.classList.toggle('active', active);
+      if (active) item.setAttribute('aria-current','page'); else item.removeAttribute('aria-current');
+    });
+    mainContent.scrollTop = 0;
+    actions[action]();
+  }
+  nav?.addEventListener('click', event => {
+    const button = event.target.closest('[data-action]');
+    if (button) navigate(button.dataset.action);
   });
+  window.openDashboardProfile = () => {
+    const menu = document.getElementById('dropdownMenu');
+    if (menu) menu.style.display = 'none';
+    navigate('profile');
+  };
 
   function addNavItem(containerId, label, icon, action) {
     const container = document.getElementById(containerId);
@@ -1043,7 +1236,7 @@
       .then(async data => {
         const user = data.user || {};
         currentUser = user;
-        if (user.is_admin && user.company_id) { const companyOption = document.createElement('option'); companyOption.value='company'; companyOption.textContent='Company – Semua ahli syarikat'; customScope?.appendChild(companyOption); }
+        if (user.is_admin && user.company_id) { const companyOption = document.createElement('option'); companyOption.value='company'; companyOption.textContent='Company – Milik syarikat'; customScope?.appendChild(companyOption); }
         const name = user.fullname || 'Pengguna';
         const nameEl = document.getElementById('user-name');
         const roleEl = document.getElementById('user-role');
@@ -1067,6 +1260,8 @@
             company.title = user.company_name || 'Syarikat';
           }
           if (department) department.textContent = `Jabatan: ${user.department_name || 'Tiada'}`;
+          addNavItem('companyEntryItems', 'Company Management', '▦', 'companycentre');
+          addNavItem('companyNavItems', 'Overview', '⌂', 'overview');
           addNavItem('companyNavItems', 'Maklumat Syarikat', '▦', 'companyinfo');
           addNavItem('companyNavItems', 'Carta Organisasi', '⌘', 'orgchart');
           if (user.is_admin) {
@@ -1081,14 +1276,14 @@
         } else {
           if (company) company.textContent = 'Belum menyertai syarikat';
           if (department) department.textContent = 'Jabatan: -';
-          addNavItem('companyNavItems', 'Cari Syarikat', '⌕', 'searchcompany');
+          addNavItem('companyEntryItems', 'Cari Syarikat', '⌕', 'searchcompany');
         }
 
         // Load user-created custom menus without changing System Menu.
         try { await loadCustomMenus(); } catch (error) { console.warn(error); }
 
         // Keep the existing default landing behaviour.
-        if (typeof window.loadPlanningCalendar === 'function') window.loadPlanningCalendar();
+        navigate('planning');
       })
       .catch(() => {
         console.warn('Sesi tamat, redirect ke login.');

@@ -52,6 +52,7 @@
         email_verified: profile.email_verified ?? identity.email_verified ?? false
       };
       renderProfile(panel, mergedProfile);
+      if (mergedProfile.company_id) window.luqCustomFields?.mountProfile(panel.querySelector('.cf-profile'));
     } catch (error) {
       panel.innerHTML = `<div class="profile-error"><strong>Profile unavailable</strong><p>${escapeHtml(error.message)}</p><button type="button" class="profile-btn profile-btn-secondary" onclick="location.reload()">Refresh</button></div>`;
     }
@@ -135,6 +136,7 @@
               <div><span>Organisation Position</span><strong>${escapeHtml(orgPosition)}</strong></div>
               <div><span>Account Role</span><strong>${profile.is_admin ? 'Company Administrator' : 'Company Member'}</strong></div>
             </div>
+            <div class="cf-profile"></div>
             <p class="profile-note">Department, organisation position dan role dipaparkan daripada rekod syarikat. Perubahan struktur organisasi perlu dibuat melalui modul Management.</p>
           </section>
         </section>

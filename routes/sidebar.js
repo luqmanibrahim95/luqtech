@@ -2,6 +2,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../db/db');
+const access = require('./workspace_access');
 
 // =====================================
 // Helper: Dapatkan pengguna daripada DB
@@ -50,23 +51,10 @@ router.get('/', async (req, res) => {
             });
         }
 
-        const [menus] = await pool.query(
-            `SELECT *
-             FROM sidebar_menus
-             WHERE is_active = 1
-             AND (
-                (menu_scope = 'company' AND company_id = ?)
-                OR
-                (menu_scope = 'personal' AND user_id = ?)
-             )
-             ORDER BY menu_scope, sort_order, id`,
-            [user.company_id, user.id]
-        );
-
-        res.json({
-            success: true,
-            menus
-        });
+        const all = await access.menus(pool,user);
+        const ctx = await access.context(pool,user);
+        const map = new Map(all.map(m=>[String(m.id),m]));
+        res.json({success:true,menus:all.filter(m=>access.treeVisible(ctx,m,map)).map(m=>({...m,can_manage:access.treeManage(user,m,map)}))});
 
     } catch (err) {
 
@@ -80,6 +68,8 @@ router.get('/', async (req, res) => {
     }
 
 });
+
+router.get('/manage', async(req,res)=>{try{const u=await getCurrentUser(req);if(!u)return res.sendStatus(401);const all=await access.menus(pool,u);let members=[],departments=[];if(isAdmin(u)&&u.company_id){[members]=await pool.query('SELECT id,first_name,last_name,is_admin FROM users WHERE company_id=? AND status=\'active\'',[u.company_id]);[departments]=await pool.query('SELECT * FROM departments WHERE company_id=?',[u.company_id]);}res.json({menus:all.filter(m=>access.treeManage(u,m,new Map(all.map(x=>[String(x.id),x])))),members,departments});}catch(e){res.status(500).json({message:'Unable to load workspace settings'});}});
 
 // =====================================
 // POST: Tambah Menu
@@ -147,7 +137,7 @@ router.post('/add', async (req, res) => {
                 `SELECT * FROM sidebar_menus WHERE id = ? AND menu_type = 'folder' AND menu_scope = ? AND is_active = 1`,
                 [parentId, menu_scope]
             );
-            if (!parentRows.length || !canManageMenu(user, parentRows[0]) && menu_scope === 'personal') {
+            if (!parentRows.length || !await canManageMenu(user, parentRows[0])) {
                 return res.status(400).json({ success: false, message: 'Folder induk tidak dijumpai.' });
             }
             const parent = parentRows[0];
@@ -174,6 +164,8 @@ router.post('/add', async (req, res) => {
             });
         }
 
+        let cfg,mg;try{cfg=await access.config(pool,user,menu_scope,req.body);mg=await access.management(pool,user,menu_scope,req.body);}catch(e){return res.status(400).json({message:e.message});}
+        try{await access.validateManagers(pool,user,{id:'new',parent_id:parentId,menu_scope,company_id:user.company_id,manage_mode:mg[0],manage_targets:mg[1]});}catch(e){return res.status(400).json({message:e.message});}
         const [orderRows] = await pool.query(
             `SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order
              FROM sidebar_menus
@@ -201,9 +193,9 @@ router.post('/add', async (req, res) => {
                 menu_icon,
                 menu_type,
                 target_url,
-                sort_order
+                sort_order, access_visibility, access_targets, manage_mode, manage_targets
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 menu_scope === 'company' ? user.company_id : null,
                 menu_scope === 'personal' ? user.id : null,
@@ -213,7 +205,7 @@ router.post('/add', async (req, res) => {
                 menu_icon || 'folder',
                 finalType,
                 finalUrl,
-                orderRows[0].next_order
+                orderRows[0].next_order, ...cfg, ...mg
             ]
         );
 
@@ -239,20 +231,7 @@ router.post('/add', async (req, res) => {
 // =====================================
 // Helper: Semak pemilikan menu
 // =====================================
-function canManageMenu(user, menu) {
-
-    if (menu.menu_scope === 'company') {
-        return isAdmin(user) &&
-            user.company_id !== null &&
-            Number(user.company_id) === Number(menu.company_id);
-    }
-
-    if (menu.menu_scope === 'personal') {
-        return Number(menu.user_id) === Number(user.id);
-    }
-
-    return false;
-}
+async function canManageMenu(user, menu) { return access.manage(user,menu) && await access.manageable(pool,user,menu.id); }
 
 // =====================================
 // Helper: Validate URL
@@ -308,7 +287,7 @@ router.put('/update/:id', async (req, res) => {
 
         const menu = rows[0];
 
-        if (!canManageMenu(user, menu)) {
+        if (!await canManageMenu(user, menu)) {
             return res.status(403).json({
                 success: false,
                 message: 'Tiada kebenaran mengubah menu ini.'
@@ -357,21 +336,37 @@ router.put('/update/:id', async (req, res) => {
             });
         }
 
-        await pool.query(
-            `UPDATE sidebar_menus
-             SET menu_name = ?,
-                 menu_icon = ?,
-                 menu_type = ?,
-                 target_url = ?
-             WHERE id = ?`,
-            [
-                menu_name.trim(),
-                finalIcon,
-                finalType,
-                finalUrl,
-                menuId
-            ]
-        );
+        const scope=req.body.menu_scope||menu.menu_scope;
+        if(!['personal','company'].includes(scope)|| (scope==='company'&&(!isAdmin(user)||!user.company_id)))return res.status(403).json({message:'Ownership not permitted'});
+        if(finalType!==menu.menu_type)return res.status(400).json({message:'Menu type cannot change'});
+        let cfg,mg;try{cfg=await access.config(pool,user,scope,req.body,menu);mg=await access.management(pool,user,scope,req.body,menu);}catch(e){return res.status(400).json({message:e.message});}
+        const c=await pool.getConnection();try{await c.beginTransaction();
+        const [[locked]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[menuId]);
+        if(!locked||!access.manage(user,locked)||!await access.manageable(c,user,menuId)||locked.menu_scope!==menu.menu_scope)throw Error('Menu changed; reload');
+        if(scope!==menu.menu_scope){
+            if(locked.parent_id!=null){await c.rollback();return res.status(409).json({message:'Transfer the root folder instead.'});}
+            if(scope==='company'){
+                if(req.body.confirm_ownership_transfer!==true){await c.rollback();return res.status(400).json({message:'Confirm ownership transfer first.'});}
+                const ids=[menuId], seen=new Set([String(menuId)]);
+                for(let i=0;i<ids.length;i++){
+                    const [children]=await c.query('SELECT * FROM sidebar_menus WHERE parent_id=? FOR UPDATE',[ids[i]]);
+                    for(const child of children){
+                        if(seen.has(String(child.id))||child.menu_scope!=='personal'||String(child.user_id)!==String(user.id)){await c.rollback();return res.status(409).json({message:'Invalid or mixed ownership folder tree.'});}
+                        seen.add(String(child.id));ids.push(child.id);
+                    }
+                }
+                for(const id of ids){
+                    await c.query("UPDATE workspace_items SET company_id=?,user_id=NULL WHERE menu_id=?",[user.company_id,id]);
+                    if(String(id)!==String(menuId)) await c.query("UPDATE sidebar_menus SET menu_scope='company',company_id=?,user_id=NULL,access_targets='[]',access_visibility=CASE WHEN access_visibility='hidden' THEN 'hidden' ELSE 'all' END WHERE id=?",[user.company_id,id]);
+                }
+            }else{
+                const [children]=await c.query('SELECT id FROM sidebar_menus WHERE parent_id=? LIMIT 1 FOR UPDATE',[menuId]);
+                const [items]=await c.query('SELECT id FROM workspace_items WHERE menu_id=? LIMIT 1 FOR UPDATE',[menuId]);
+                if(children.length||items.length){await c.rollback();return res.status(409).json({message:'Company to Personal transfer is limited to empty root menus. Use Visibility instead.'});}
+            }
+        }
+        await access.validateManagers(c,user,{...locked,menu_scope:scope,company_id:user.company_id,manage_mode:mg[0],manage_targets:mg[1]});
+        await c.query('UPDATE sidebar_menus SET menu_name=?,menu_icon=?,target_url=?,menu_scope=?,company_id=?,user_id=?,access_visibility=?,access_targets=?,manage_mode=?,manage_targets=? WHERE id=?',[menu_name.trim(),finalIcon,finalUrl,scope,scope==='company'?user.company_id:null,scope==='personal'?user.id:null,...cfg,...mg,menuId]);await c.commit();}catch(e){await c.rollback();throw e;}finally{c.release();}
 
         res.json({
             success: true,
@@ -428,7 +423,7 @@ router.delete('/delete/:id', async (req, res) => {
             });
         }
 
-        if (!canManageMenu(user, rows[0])) {
+        if (!await canManageMenu(user, rows[0])) {
             return res.status(403).json({
                 success: false,
                 message: 'Tiada kebenaran memadam menu ini.'
@@ -507,7 +502,7 @@ router.put('/move/:id', async (req, res) => {
         if (source.menu_type !== 'folder') {
             return res.status(400).json({ success: false, message: 'Hanya folder boleh dipindahkan melalui fungsi ini.' });
         }
-        if (!canManageMenu(user, source)) {
+        if (!await canManageMenu(user, source) || source.parent_id!=null || source.access_visibility!=='all') {
             return res.status(403).json({ success: false, message: 'Tiada kebenaran memindahkan folder ini.' });
         }
 
@@ -521,7 +516,7 @@ router.put('/move/:id', async (req, res) => {
             );
             if (!destinationRows.length) return res.status(404).json({ success: false, message: 'Folder destinasi tidak dijumpai.' });
             destination = destinationRows[0];
-            if (!canManageMenu(user, destination) ||
+            if (!await canManageMenu(user, destination) ||
                 destination.menu_scope !== source.menu_scope ||
                 (source.menu_scope === 'company' && Number(destination.company_id) !== Number(source.company_id)) ||
                 (source.menu_scope === 'personal' && Number(destination.user_id) !== Number(source.user_id))) {
@@ -634,6 +629,7 @@ router.put('/reorder', async (req, res) => {
             : user.id;
 
         for (let i = 0; i < menu_ids.length; i++) {
+            if(!await access.manageable(connection,user,menu_ids[i])) throw Error("No management permission");
 
             const [result] = await connection.query(
                 `UPDATE sidebar_menus
