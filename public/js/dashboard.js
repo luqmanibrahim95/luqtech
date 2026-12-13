@@ -1247,9 +1247,14 @@
         if (nameEl) nameEl.textContent = name;
         if (roleEl) roleEl.textContent = user.is_admin ? 'Administrator' : 'Pengguna';
         if (avatar) {
-          const safePicture = String(user.profile_picture || '').replace(/[&<>\"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[ch]));
-          const safeName = name.replace(/[&<>\"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[ch]));
-          avatar.innerHTML = user.profile_picture ? `<img src="${safePicture}" alt="${safeName}">` : safeName.trim().charAt(0).toUpperCase();
+          const initial = name.trim().charAt(0).toUpperCase() || 'U';
+          avatar.textContent = initial;
+          if (user.profile_picture) {
+            const image = document.createElement('img');
+            image.alt = name;
+            image.addEventListener('load', () => avatar.replaceChildren(image), { once: true });
+            image.src = user.profile_picture;
+          }
         }
         window.isAdmin = user.is_admin;
         window.companyId = user.company_id;

@@ -17,6 +17,17 @@
     ? `<img class="profile-avatar-image ${sizeClass}" src="${escapeHtml(picture)}" alt="${escapeHtml(name)}">`
     : `<span class="profile-avatar-fallback ${sizeClass}">${escapeHtml(initials(name))}</span>`;
 
+  // Bind before checking cached failures; preserve the avatar edit control.
+  function bindAvatarFallback(image, name, sizeClass = '') {
+    if (!image) return;
+    const fallback = () => {
+      if (sizeClass) image.outerHTML = avatarMarkup(name, '', sizeClass);
+      else if (image.parentElement) image.parentElement.textContent = initials(name);
+    };
+    image.addEventListener('error', fallback, { once: true });
+    if (image.complete && !image.naturalWidth) fallback();
+  }
+
   window.openProfile = async function () {
     const panel = document.querySelector('.center-panel');
     if (!panel) return;
@@ -173,6 +184,7 @@
       </div>
     `;
 
+    bindAvatarFallback(panel.querySelector("#profileAvatarWrap img"), name, "profile-avatar-large");
     bindProfileEvents(profile);
     updateSidebarAvatar(name, picture);
   }
@@ -183,6 +195,7 @@
     avatar.innerHTML = picture
       ? `<img src="${escapeHtml(picture)}" alt="${escapeHtml(name)}">`
       : escapeHtml(initials(name));
+    bindAvatarFallback(avatar.querySelector("img"), name);
   }
 
   function bindProfileEvents(profile) {
@@ -257,8 +270,10 @@
         const img = document.querySelector('#profileAvatarWrap .profile-avatar-image, #profileAvatarWrap .profile-avatar-fallback');
         const newMarkup = avatarMarkup(`${profile.first_name || ''} ${profile.last_name || ''}`, nextUrl, 'profile-avatar-large');
         img.outerHTML = newMarkup;
-        const sidebar = document.getElementById('sidebarAvatar');
-        if (sidebar) sidebar.innerHTML = `<img src="${escapeHtml(nextUrl)}" alt="Profile picture">`;
+        const name = `${profile.first_name || ''} ${profile.last_name || ''}`.trim();
+        bindAvatarFallback(document.querySelector("#profileAvatarWrap img"), name, "profile-avatar-large");
+        updateSidebarAvatar(name, nextUrl);
+        profile.profile_picture = result.profile_picture;
        } catch (error) {
         console.error('Profile picture upload failed:', error);
         alert(error.message || 'Upload gambar gagal. Sila semak terminal Node.js.');
@@ -311,6 +326,9 @@
             <div class="profile-directory-person"><strong>${escapeHtml(user.fullname)}</strong><span>${escapeHtml(user.position || (user.is_admin ? 'Administrator' : 'Company Member'))} · ${escapeHtml(user.department_name || 'Department not assigned')}</span><small>${escapeHtml(user.email)}</small></div>
             <div class="profile-directory-id"><strong>${escapeHtml(user.user_id)}</strong><button type="button" data-copy-directory-id="${escapeHtml(user.user_id)}">Copy ID</button></div>
           </article>`).join('') : '<div class="profile-directory-empty">Tiada pengguna dijumpai.</div>';
+        results.querySelectorAll('.profile-directory-item').forEach(item => {
+          bindAvatarFallback(item.querySelector('.profile-directory-avatar img'), item.querySelector('.profile-directory-person strong')?.textContent);
+        });
         results.querySelectorAll('[data-copy-directory-id]').forEach(button => button.addEventListener('click', async () => {
           try { await navigator.clipboard.writeText(button.dataset.copyDirectoryId); button.textContent = 'Copied'; }
           catch (_) { button.textContent = button.dataset.copyDirectoryId; }

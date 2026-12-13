@@ -10,7 +10,7 @@ const { sendVerificationEmail, sendPasswordResetEmail } = require('../utils/emai
 
 const router = express.Router();
 
-const profileUploadDir = path.join(__dirname, '..', 'public', 'uploads', 'profiles');
+const profileUploadDir = path.join(__dirname, '..', 'storage', 'profiles');
 fs.mkdirSync(profileUploadDir, { recursive: true });
 const profileStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, profileUploadDir),

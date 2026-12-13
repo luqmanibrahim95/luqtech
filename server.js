@@ -21,6 +21,9 @@ app.use(bodyParser.urlencoded({ extended: true }));
 app.use(express.json());
 app.use(cookieParser(COOKIE_SECRET));
 app.use(parseUser);
+// Persistent profile images; existing public URLs remain unchanged.
+app.use('/uploads/profiles', express.static(path.join(__dirname, 'storage', 'profiles'), { index: false, redirect: false }));
+// Legacy local images remain readable through the original public middleware.
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Protected route untuk dashboard
