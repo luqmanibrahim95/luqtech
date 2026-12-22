@@ -38,7 +38,8 @@ function config(env = process.env) {
     const key=clean(env.STRIPE_LIVE_SECRET_KEY),price=clean(env.STRIPE_LIVE_STANDARD_PRICE_ID),
       secret=clean(env.STRIPE_LIVE_WEBHOOK_SECRET),account=clean(env.STRIPE_LIVE_ACCOUNT_ID),
       portalConfig=clean(env.STRIPE_LIVE_PORTAL_CONFIGURATION_ID);
-    if(!/^sk_live_[A-Za-z0-9_]+$/.test(key)||!/^price_[A-Za-z0-9]+$/.test(price)||
+    // Live accepts both standard and least-privilege restricted Stripe server keys.
+    if(!/^(?:sk|rk)_live_[A-Za-z0-9_]+$/.test(key)||!/^price_[A-Za-z0-9]+$/.test(price)||
       !/^whsec_[A-Za-z0-9_]+$/.test(secret)||!/^acct_[A-Za-z0-9]+$/.test(account)||
       !/^bpc_[A-Za-z0-9]+$/.test(portalConfig)||
       [env.STRIPE_SECRET_KEY,env.STRIPE_STANDARD_PRICE_ID,env.STRIPE_WEBHOOK_SECRET].some(value=>clean(value))){

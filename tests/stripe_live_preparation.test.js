@@ -81,7 +81,7 @@ function fixture({env=ENV}={}){
     },
     webhooks:localSignature.webhooks
   };
-  const service=createBillingService({pool,env,createStripe:key=>{assert.equal(key,ENV.STRIPE_LIVE_SECRET_KEY);return stripe;}});
+  const service=createBillingService({pool,env,createStripe:key=>{assert.equal(key,env.STRIPE_LIVE_SECRET_KEY);return stripe;}});
   function event(id,overrides={}){
     const raw=Buffer.from(JSON.stringify({livemode:true,type:'customer.subscription.updated',data:{object:{id}},...overrides}));
     const sig=localSignature.webhooks.generateTestHeaderString({payload:raw.toString(),secret:ENV.STRIPE_LIVE_WEBHOOK_SECRET});
@@ -109,6 +109,21 @@ test('Live mode is opt-in, production-only, private DB, canonical origin, access
     {STRIPE_SECRET_KEY:'sk_test_stale'},{STRIPE_STANDARD_PRICE_ID:'price_Stale'},{STRIPE_WEBHOOK_SECRET:'whsec_stale'}])
     assert.throws(()=>createBillingService({pool:{},env:{...ENV,...override}}),{status:503});
   assert.equal(resolveBillingMode({...ENV,LUQTECH_BILLING_MODE:'off'}),'off');
+});
+test('Live restricted keys work with the same guards and mocked billing lifecycle; reject non-Live prefixes',async()=>{
+  const env={...ENV,STRIPE_LIVE_SECRET_KEY:'rk_live_MockNeverUsed'};
+  assert.equal(config(env).key,env.STRIPE_LIVE_SECRET_KEY);
+  assert.doesNotThrow(()=>new Stripe(env.STRIPE_LIVE_SECRET_KEY));
+  for(const key of ['rk_test_Mock','sk_test_Mock','pk_live_Mock','whsec_Mock','rk_live_','rk_live_invalid!','']){
+    assert.throws(()=>config({...env,STRIPE_LIVE_SECRET_KEY:key}),{status:503});
+  }
+  assert.throws(()=>config({...env,LUQTECH_LIVE_BILLING_APPROVED:'no'}),{status:503});
+  assert.throws(()=>config({...env,STRIPE_SECRET_KEY:'sk_test_stale'}),{status:503});
+  const f=fixture({env});
+  const id=await f.complete();
+  assert.equal((await f.service.confirm(42,id)).status,'active');
+  await f.service.webhook(...f.event('sub_LiveMock'));
+  assert.match((await f.service.portal(42)).url,/billing.stripe.com/);
 });
 test('stored Sandbox and unclassified rows cannot be used or converted by Live billing',async()=>{
   for(const provider_mode of ['sandbox',null]){
