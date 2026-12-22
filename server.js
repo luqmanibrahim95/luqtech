@@ -28,11 +28,11 @@ const { accessEnabled } = require('./utils/subscription_access');
 const { createAccessMiddleware } = require('./middleware/subscription_access');
 const { createDocumentAccess } = require('./middleware/company_document_access');
 const { mountProtectedAssets, mountDocumentGuards } = require('./middleware/protected_routes');
-const sandboxAccess = accessEnabled();
+const subscriptionAccessEnabled = accessEnabled();
 const billingMode = require('./utils/billing_environment').resolveBillingMode();
 const billingService = createBillingService({ pool });
 const billingPermissions = require('./utils/billing_admins').createBillingAdminService(pool);
-const access = createAccessMiddleware({ pool, enabled: sandboxAccess });
+const access = createAccessMiddleware({ pool, enabled: subscriptionAccessEnabled, providerMode: billingMode });
 const docs = createDocumentAccess(pool);
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), createWebhookHandler(billingService));
 
@@ -57,7 +57,7 @@ const planningCalendarRoutes = require('./routes/planning_calendars');
 const sidebarRoutes = require('./routes/sidebar');
 const workspaceRoutes = require('./routes/workspace');
 
-// Local Sandbox access check occurs before module handlers and upload middleware.
+// Subscription access check occurs before module handlers and upload middleware.
 app.use('/api', requestSecurity.sessionGuard);
 app.use('/api', access.guard);
 app.get('/api/access/status', access.status);
@@ -96,5 +96,5 @@ app.listen(PORT, () => {
   console.log('✅ DB_USER:', process.env.DB_USER);
   console.log('✅ DB_NAME:', process.env.DB_NAME);
   console.log('Stripe billing:', billingMode.toUpperCase());
-  console.log('Subscription access:', sandboxAccess ? 'SANDBOX ENFORCED' : 'OFF');
+  console.log('Subscription access:', subscriptionAccessEnabled ? billingMode.toUpperCase()+' ENFORCED' : 'OFF');
 });

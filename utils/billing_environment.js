@@ -24,8 +24,8 @@ function resolveBillingMode(env=process.env){
       !env.RAILWAY_PROJECT_ID||!env.RAILWAY_SERVICE_ID||
       env.DB_NAME!=='railway'||!/^[-a-z0-9]+\.railway\.internal$/i.test(env.DB_HOST||'')||
       !/^https:\/\/luqtech\.co\/?$/.test(env.APP_BASE_URL||'')||
-      String(env.LUQTECH_ACCESS_MODE||'off').trim()!=='off'){
-      throw new Error('Live billing requires an explicitly approved Railway production deployment, private database, canonical HTTPS origin and access enforcement OFF.');
+      !['off','live'].includes(String(env.LUQTECH_ACCESS_MODE||'off').trim())){
+      throw new Error('Live billing requires an explicitly approved Railway production deployment, private database, canonical HTTPS origin and a compatible access mode.');
     }
     return mode;
   }

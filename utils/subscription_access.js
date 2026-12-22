@@ -5,18 +5,23 @@ const epoch=v=>Number.isFinite(Number(v))&&Number(v)>0?Number(v):null;
 const flag=v=>v===true||Number(v)===1;
 const nowSeconds=()=>Math.floor(Date.now()/1000);
 
-// Explicitly opt in locally; reject accidental deployment to production.
+// Explicit opt-in, with separate provider and deployment validation.
 function accessEnabled(env=process.env){
   // Fail startup if the retired renewal-simulation configuration was left behind.
   if(String(env.LUQTECH_SANDBOX_TEST_CLOCK_ID||'').trim())
     throw new Error('Retired Sandbox Test Clock configuration. Complete Stage 3.2 cleanup before starting.');
   const mode=String(env.LUQTECH_ACCESS_MODE||'off').trim();
   if(mode==='off') return false;
+  if(mode==='live'){
+    if(resolveBillingMode(env)!=='live'||!/^(?:sk|rk)_live_[A-Za-z0-9_]+$/.test(String(env.STRIPE_LIVE_SECRET_KEY||'').trim()))
+      throw new Error('Live access requires approved Stripe Live billing and Live credentials.');
+    return true;
+  }
   if(mode!=='sandbox'||resolveBillingMode(env)!=='sandbox'||env.NODE_ENV==='production'||!String(env.STRIPE_SECRET_KEY||'').startsWith('sk_test_')||
      !['localhost','127.0.0.1'].includes(env.DB_HOST)||
      env.DB_NAME!=='luqtech_testing-261211'||
      !/^http:\/\/(localhost|127\.0\.0\.1):3000\/?$/.test(env.APP_BASE_URL||'')) {
-    throw new Error('Stage 3 access enforcement is local Sandbox only. Check LUQTECH_ACCESS_MODE.');
+    throw new Error('Sandbox access enforcement requires the designated local Sandbox environment. Check LUQTECH_ACCESS_MODE.');
   }
   return true;
 }
@@ -57,15 +62,16 @@ function evaluate(row,now=nowSeconds()){
   }
   return {enabled:true,mode,reason,status,grace_until:graceUntil?new Date(graceUntil*1000).toISOString():null};
 }
-function createAccessService({pool,enabled,clock=nowSeconds}){
+function createAccessService({pool,enabled,providerMode='sandbox',clock=nowSeconds}){
+  if(enabled&&!['sandbox','live'].includes(providerMode))throw new Error('Invalid access provider mode.');
   return async function getAccess(user){
     if(!enabled)return {enabled:false,mode:'full',reason:'enforcement_off',status:null,grace_until:null};
     if(!user?.company_id)return {enabled:true,mode:'setup',reason:'company_required',status:'none',grace_until:null};
     const [rows]=await pool.query(
       'SELECT status,stripe_subscription_id,synced_at,period_start,period_end,cancel_at_period_end,access_ever_active,access_past_due_since,provider_mode FROM luqtech_company_billing WHERE company_id=? LIMIT 1',
       [user.company_id]);
-    // Only explicitly classified local Sandbox rows can grant Sandbox access.
-    return evaluate(rows[0]?.provider_mode==='sandbox'?rows[0]:null,clock());
+    // Only records classified for the selected provider can grant workspace access.
+    return evaluate(rows[0]?.provider_mode===providerMode?rows[0]:null,clock());
   };
 }
 module.exports={GRACE_SECONDS,accessEnabled,accessHistory,evaluate,createAccessService};

@@ -185,6 +185,20 @@ function createBillingService({pool, env=process.env, createStripe=key=>new Stri
       canonicalSubscription(current,ctx.company.id,cfg.price,mode);
       if (!TERMINAL.has(current.status)) fail(409,'Multiple subscriptions found for this company. Review in Stripe.');
     }
+    // A delayed payment method may report an active subscription before its
+    // initial invoice is paid. Never grant Live access on that alone.
+    if(mode==='live'&&values.status==='active'){
+      const invoiceId=idOf(sub.latest_invoice);
+      const invoice=invoiceId?.startsWith('in_') ? await stripe.invoices.retrieve(invoiceId) : null;
+      if(invoice && (invoice.id!==invoiceId||invoice.livemode!==true||
+        idOf(invoice.customer)!==values.stripe_customer_id||
+        idOf(invoice.parent?.subscription_details?.subscription??invoice.subscription)!==sub.id)){
+        fail(409,'Stripe invoice does not match this Live subscription.');
+      }
+      const paid=invoice?.status==='paid'&&invoice.currency==='myr'&&
+        Number(invoice.amount_paid)>0&&invoice.amount_remaining===0;
+      if(!paid)values.status=bool(ctx.row.access_ever_active)?'past_due':'incomplete';
+    }
     await ctx.save({...values,...accessHistory(ctx.row,values)});
   }
 

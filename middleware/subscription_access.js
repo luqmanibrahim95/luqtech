@@ -22,8 +22,8 @@ function routeKey(req){
   const path=req.path.toLowerCase().replace(/\/+$/,'')||'/';
   return {method,path,key:method+' '+path};
 }
-function createAccessMiddleware({pool,enabled,clock}){
-  const getAccess=createAccessService({pool,enabled,clock});
+function createAccessMiddleware({pool,enabled,providerMode,clock}){
+  const getAccess=createAccessService({pool,enabled,providerMode,clock});
   const reject=(res,state)=>res.status(402).json({success:false,code:'SUBSCRIPTION_ACCESS_REQUIRED',message:state.mode==='read_only'?'Workspace is read-only. Ask your company administrator to restore billing.':'An active company subscription is required for this feature.',access:state});
   async function guard(req,res,next){
     if(!enabled)return next();
