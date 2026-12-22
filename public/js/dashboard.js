@@ -129,6 +129,73 @@
   const customMenuDropdown = document.getElementById('customMenuDropdown');
   let customMenus = [];
   let currentUser = null;
+  const canManageBilling=()=>Boolean(currentUser?.company_id&&currentUser?.is_admin&&currentUser?.can_manage_billing===true);
+  let accessState = {enabled:false,mode:'full'};
+  const setupMode=()=>accessState.enabled && accessState.mode==='setup';
+  const accessCopy={
+    full:['Full access','Company subscription is active.'],
+    grace:['Grace period','Payment overdue. Your workspace remains available temporarily.'],
+    read_only:['Read-only access','You can view existing data. Changes require an active subscription.'],
+    setup:['Setup & billing only','Subscribe to activate your company workspace.']
+  };
+  function showAccessNotice(){
+    const notice=document.getElementById('subscriptionAccessNotice');
+    if(!notice)return;
+    notice.hidden=!accessState.enabled;
+    if(!accessState.enabled)return;
+    const [name,message]=accessCopy[accessState.mode]||accessCopy.setup;
+    notice.dataset.mode=accessState.mode;
+    notice.replaceChildren();
+    const label=document.createElement('strong');label.textContent=accessState.mode==='setup'&&!canManageBilling()?'Setup only':name;
+    const text=document.createElement('span');text.textContent=!currentUser?.company_id?'Register or join a company to continue.':accessState.mode==='setup'&&!canManageBilling()?'Contact a selected billing administrator to activate your workspace.':message;
+    notice.append(label,text);
+    if(accessState.mode==='grace'&&accessState.grace_until){
+      const deadline=document.createElement('span');deadline.textContent='Until '+new Date(accessState.grace_until).toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur'});notice.append(deadline);
+    }
+    if(canManageBilling()&&accessState.mode!=='full'){
+      const button=document.createElement('button');button.type='button';button.textContent='Subscription & Billing';button.addEventListener('click',()=>navigate('billing'));notice.append(button);
+    }
+    const check=document.createElement('button');check.type='button';check.textContent='Check access';check.addEventListener('click',()=>window.refreshSubscriptionAccess?.());notice.append(check);
+  }
+  function applyAccessState(state){
+    const wasSetup=setupMode();
+    accessState=state;
+    document.body.dataset.accessMode=state.enabled?state.mode:'off';
+    showAccessNotice();
+    for(const key of ['planning','forms','procedure']) {
+      const button=document.querySelector('#sidebarNav [data-action="'+key+'"]');
+      if(button)button.hidden=setupMode();
+    }
+    const label=document.getElementById('workGroupLabel');if(label)label.hidden=setupMode();
+    setWorkspaceSectionVisibility();
+    if(setupMode())document.getElementById('customNavItems')?.replaceChildren();
+    else if(wasSetup&&currentUser)loadCustomMenus().catch(console.warn);
+  }
+  function setWorkspaceSectionVisibility(){
+    const section=document.querySelector('.workspace-sidebar-section');
+    if(section)section.hidden=setupMode()||!document.getElementById('companyCentreNav').hidden;
+  }
+  window.refreshSubscriptionAccess=async function(){
+    try{
+      const response=await fetch('/api/access/status',{cache:'no-store'});
+      if(!response.ok)throw Error('Access status unavailable');
+      const state=await response.json();
+      applyAccessState(state);
+      return state;
+    }catch(error){
+      applyAccessState({enabled:true,mode:'setup',reason:'verification_needed'});
+      const notice=document.getElementById('subscriptionAccessNotice');
+      if(notice){const text=notice.querySelector('span');if(text)text.textContent=canManageBilling()?'Unable to verify access. Use Billing or Check access to retry.':'Unable to verify access. Check access or contact a billing administrator.';}
+      return accessState;
+    }
+  };
+  function showAccessLanding(){
+    const section=document.createElement('section');section.className='access-landing';
+    const title=document.createElement('h1');title.textContent='Company subscription required';
+    const text=document.createElement('p');text.textContent='Your company workspace becomes available once a selected billing administrator activates the subscription. You can still manage your own account.';
+    section.append(title,text);
+    mainContent.replaceChildren(section);
+  }
   let editingMenuId = null;
 
   let managedMenus=[], accessDirectory={members:[],departments:[]}, editingRecord=null;
@@ -1158,11 +1225,11 @@
 
   const nav = document.getElementById('sidebarNav');
   const companyActions = new Set(['overview','companyinfo','orgchart','joinrequests','members','departments']);
-  const adminActions = new Set(['joinrequests','members','departments']);
+  const adminActions = new Set(['joinrequests','members','departments','billing']);
   function setCentre(companyMode) {
     document.getElementById('workspaceSystemNav').hidden = companyMode;
     document.getElementById('companyCentreNav').hidden = !companyMode;
-    document.querySelector('.workspace-sidebar-section').hidden = companyMode;
+    setWorkspaceSectionVisibility();
     document.querySelector('.sidebar-footer-label').textContent = companyMode ? 'LUQTECH Company Centre' : 'LUQTECH Workspace';
     sidebar.setAttribute('aria-label', companyMode ? 'Company Management navigation' : 'Navigasi utama');
     sidebar.scrollTop = 0;
@@ -1177,9 +1244,14 @@
     if (!currentUser) return;
     if (action === 'companycentre') action = 'overview';
     if (action === 'backworkspace') action = 'planning';
+    if (setupMode() && ['procedure','forms','planning'].includes(action)) {
+      action=currentUser.company_id?(canManageBilling()?'billing':'access'):'searchcompany';
+    }
     if (companyActions.has(action) && !currentUser.company_id) return;
     if (adminActions.has(action) && !currentUser.is_admin) return;
+    if (action === 'billing' && !canManageBilling()) return;
     const actions = {
+      access: showAccessLanding,
       overview: showCompanyOverview,
       procedure: () => window.loadProcedureList?.(),
       forms: () => window.loadFormList?.(),
@@ -1190,7 +1262,8 @@
       departments: () => window.loadDepartmentPanel?.(),
       searchcompany: () => window.loadSearchCompanyModule?.(),
       companyinfo: () => window.loadSyarikatInfo?.(),
-      profile: () => window.openProfile?.()
+      profile: () => window.openProfile?.(),
+      billing: () => window.loadStripeBilling?.()
     };
     if (!actions[action]) return;
     setCentre(companyActions.has(action));
@@ -1257,6 +1330,7 @@
           }
         }
         window.isAdmin = user.is_admin;
+        window.canManageBilling = canManageBilling();
         window.companyId = user.company_id;
 
         if (user.company_id) {
@@ -1266,6 +1340,7 @@
           }
           if (department) department.textContent = `Jabatan: ${user.department_name || 'Tiada'}`;
           addNavItem('companyEntryItems', 'Company Management', '▦', 'companycentre');
+          if (canManageBilling()) addNavItem('companyEntryItems', 'Subscription & Billing', '▤', 'billing');
           addNavItem('companyNavItems', 'Overview', '⌂', 'overview');
           addNavItem('companyNavItems', 'Maklumat Syarikat', '▦', 'companyinfo');
           addNavItem('companyNavItems', 'Carta Organisasi', '⌘', 'orgchart');
@@ -1284,11 +1359,15 @@
           addNavItem('companyEntryItems', 'Cari Syarikat', '⌕', 'searchcompany');
         }
 
-        // Load user-created custom menus without changing System Menu.
-        try { await loadCustomMenus(); } catch (error) { console.warn(error); }
+        // Query the server policy; UI is informational, backend checks every request.
+        await window.refreshSubscriptionAccess();
+        if (!setupMode()) try { await loadCustomMenus(); } catch (error) { console.warn(error); }
 
         // Keep the existing default landing behaviour.
-        navigate('planning');
+        const billingReturn = new URLSearchParams(location.search);
+        const isBillingReturn = billingReturn.has('checkout') || billingReturn.get('page') === 'billing';
+        navigate(isBillingReturn && canManageBilling() ? 'billing' :
+          setupMode() ? (user.company_id ? (canManageBilling() ? 'billing' : 'access') : 'searchcompany') : 'planning');
       })
       .catch(() => {
         console.warn('Sesi tamat, redirect ke login.');

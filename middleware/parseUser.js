@@ -1,6 +1,7 @@
 const pool = require('../db/db');
 
-const parseUser = async (req, res, next) => {
+function createParseUser(pool) {
+return async (req, res, next) => {
   try {
     const signedUser = req.signedCookies?.user;
     if (!signedUser) {
@@ -18,8 +19,8 @@ const parseUser = async (req, res, next) => {
     // Public static assets do not need a database query.
     const needsVerifiedAccount = true; // Also validate mounted router paths.
     if (needsVerifiedAccount) {
-      const [rows] = await pool.query('SELECT email_verified, auth_version, company_id, is_admin FROM users WHERE id = ? LIMIT 1', [req.user.id]);
-      if (!rows.length || Number(rows[0].email_verified) !== 1 ||
+      const [rows] = await pool.query('SELECT email_verified, auth_version, company_id, is_admin, status FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+      if (!rows.length || rows[0].status !== 'active' || Number(rows[0].email_verified) !== 1 ||
           Number(req.user.auth_version) !== Number(rows[0].auth_version)) {
         req.user = null;
         res.clearCookie('user', {
@@ -41,4 +42,6 @@ const parseUser = async (req, res, next) => {
   }
 };
 
-module.exports = parseUser;
+}
+module.exports = createParseUser(pool);
+module.exports.createParseUser = createParseUser;

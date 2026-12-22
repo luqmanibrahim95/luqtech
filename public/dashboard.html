@@ -16,6 +16,8 @@
   <link rel="stylesheet" href="css/department.css?v=2">
   <link rel="stylesheet" href="css/company_centre.css?v=1">
   <link rel="stylesheet" href="css/workspace_targets.css?v=51">
+  <link rel="stylesheet" href="css/stripe_billing.css?v=1">
+  <link rel="stylesheet" href="css/subscription_access.css?v=1">
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
 </head>
 <body>
@@ -52,6 +54,7 @@
         <span id="user-department">Jabatan: -</span>
       </div>
 
+      <div id="subscriptionAccessNotice" class="access-notice" role="status" hidden></div>
       <section class="workspace-sidebar-section" aria-label="Workspace">
         <div class="custom-menu-heading-row">
           <div class="nav-group-label custom-menu-heading" id="customMenuHeading"><span>WORKSPACE</span></div>
@@ -67,7 +70,7 @@
 
       <nav class="sidebar-nav" id="sidebarNav">
         <div id="workspaceSystemNav">
-        <div class="nav-group-label">WORK</div>
+        <div class="nav-group-label" id="workGroupLabel">WORK</div>
         <button class="sidebar-link" type="button" data-action="procedure" title="Prosedur"><span class="nav-icon">▤</span><span class="nav-label">Prosedur</span></button>
         <button class="sidebar-link" type="button" data-action="forms" title="Forms"><span class="nav-icon">▣</span><span class="nav-label">Forms</span></button>
         <button class="sidebar-link" type="button" data-action="planning" title="Perancangan"><span class="nav-icon">▦</span><span class="nav-label">Perancangan</span></button>
@@ -124,7 +127,8 @@
   </div>
 
   <!-- ✅ Script Section Dipindah ke Bawah -->
-  <script src="js/dashboard.js?v=workspace-access-51"></script>
+  <script src="js/dashboard.js?v=billing-admin-33"></script>
+  <script src="js/stripe_billing.js?v=billing-mode-42b"></script>
   <script src="js/search_company.js"></script>
   <script src="js/register_company.js"></script>
   <script src="js/join_company.js"></script>

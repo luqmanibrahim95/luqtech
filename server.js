@@ -3,9 +3,12 @@ require('dotenv').config();
 const express = require('express');
 const bodyParser = require('body-parser');
 const cookieParser = require('cookie-parser');
-const path = require('path');
 
 const app = express();
+app.disable('x-powered-by');
+const {createRequestSecurity,securityHeaders}=require('./middleware/request_security');
+const requestSecurity=createRequestSecurity();
+app.use(securityHeaders);
 const PORT = process.env.PORT || 3000;
 
 // Middlewares
@@ -17,34 +20,29 @@ if (!COOKIE_SECRET) {
   throw new Error('COOKIE_SECRET belum ditetapkan dalam environment variables.');
 }
 
+// Stripe signatures require the untouched request body. Mount before all parsers/auth.
+const { createBillingService } = require('./utils/stripe_billing_service');
+const { createBillingRouter, createWebhookHandler } = require('./routes/stripe_billing');
+const pool = require('./db/db');
+const { accessEnabled } = require('./utils/subscription_access');
+const { createAccessMiddleware } = require('./middleware/subscription_access');
+const { createDocumentAccess } = require('./middleware/company_document_access');
+const { mountProtectedAssets, mountDocumentGuards } = require('./middleware/protected_routes');
+const sandboxAccess = accessEnabled();
+const billingMode = require('./utils/billing_environment').resolveBillingMode();
+const billingService = createBillingService({ pool });
+const billingPermissions = require('./utils/billing_admins').createBillingAdminService(pool);
+const access = createAccessMiddleware({ pool, enabled: sandboxAccess });
+const docs = createDocumentAccess(pool);
+app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), createWebhookHandler(billingService));
+
+app.use('/api', requestSecurity.originGuard);
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(express.json());
 app.use(cookieParser(COOKIE_SECRET));
 app.use(parseUser);
-// Persistent profile images; existing public URLs remain unchanged.
-app.use('/uploads/profiles', express.static(path.join(__dirname, 'storage', 'profiles'), { index: false, redirect: false }));
-// Legacy local images remain readable through the original public middleware.
-app.use(express.static(path.join(__dirname, 'public')));
-
-// Protected route untuk dashboard
-app.get('/dashboard.html', (req, res) => {
-  const user = req.user;
-
-  console.log('🔐 Akses dashboard:', user?.email || 'Tanpa login');
-
-  if (!user) {
-    console.log('🔁 Redirect ke login page');
-    return res.redirect('/');
-  }
-
-  console.log('📄 Hantar dashboard.html');
-  res.sendFile(path.join(__dirname, 'public', 'dashboard.html'));
-});
-
-// Root route
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+// Always protect private assets, including when billing and access enforcement are OFF.
+mountProtectedAssets(app,{root:__dirname,access,docs});
 
 // Import routes
 const companyRoutes = require('./routes/company');
@@ -59,6 +57,15 @@ const planningCalendarRoutes = require('./routes/planning_calendars');
 const sidebarRoutes = require('./routes/sidebar');
 const workspaceRoutes = require('./routes/workspace');
 
+// Local Sandbox access check occurs before module handlers and upload middleware.
+app.use('/api', requestSecurity.sessionGuard);
+app.use('/api', access.guard);
+app.get('/api/access/status', access.status);
+mountDocumentGuards(app,docs);
+
+// Company billing replaces the Stage 1 temporary Checkout endpoint.
+app.use('/api', createBillingRouter({ service: billingService, permissions: billingPermissions }));
+
 app.use('/api/custom-fields', require('./routes/company_custom_fields'));
 app.use('/api', companyRoutes);
 app.use('/api', authRoutes);
@@ -72,6 +79,15 @@ app.use('/api/planning-calendars', planningCalendarRoutes);
 app.use('/api/sidebar', sidebarRoutes);
 app.use('/api/workspace', workspaceRoutes);
 
+// Do not disclose stack traces or database error details to browsers.
+app.use((err,req,res,next)=>{
+  if(res.headersSent)return next(err);
+  const status=Number(err.status||err.statusCode);
+  const code=status>=400&&status<500&&Number.isInteger(status)?status:500;
+  if(code===500)console.error('Unhandled request error:',err.code||err.name||'Error');
+  return res.status(code).json({success:false,message:code===500?'Server error.':'Invalid request.'});
+});
+
 // Start server
 app.listen(PORT, () => {
   console.log(`🚀 Server ready di http://localhost:${PORT}`);
@@ -79,4 +95,6 @@ app.listen(PORT, () => {
   console.log('✅ DB_PORT:', process.env.DB_PORT);
   console.log('✅ DB_USER:', process.env.DB_USER);
   console.log('✅ DB_NAME:', process.env.DB_NAME);
+  console.log('Stripe billing:', billingMode.toUpperCase());
+  console.log('Subscription access:', sandboxAccess ? 'SANDBOX ENFORCED' : 'OFF');
 });

@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const pool = require('../db/db');
+const {hasPermission}=require('../utils/billing_admins');
 const { createRawToken, hashToken, isValidEmail } = require('../utils/auth_tokens');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../utils/email_service');
 
@@ -107,6 +108,10 @@ router.post('/login', async (req, res) => {
         code: 'EMAIL_NOT_VERIFIED',
         message: 'Email anda belum disahkan. Sila semak inbox atau hantar semula verification email.'
       });
+    }
+
+    if (user.status !== 'active') {
+      return res.status(403).json({ success: false, message: 'Akaun tidak aktif.' });
     }
 
     const userInfo = {
@@ -341,7 +346,7 @@ router.get('/check-user', async (req, res) => {
              d.name AS department_name, c.company_name
       FROM users u
       LEFT JOIN org_chart o ON u.id = o.user_id AND u.company_id = o.company_id
-      LEFT JOIN departments d ON o.department_id = d.id
+      LEFT JOIN departments d ON o.department_id = d.id AND d.company_id = o.company_id
       LEFT JOIN companies c ON u.company_id = c.id
       WHERE u.id = ? AND u.email_verified = 1
       LIMIT 1
@@ -352,11 +357,14 @@ router.get('/check-user', async (req, res) => {
       return res.status(401).json({ message: 'Sesi tidak sah atau email belum disahkan.' });
     }
     const user = userRows[0];
+    res.set('Cache-Control','no-store');
+    const canManageBilling=await hasPermission(pool,user);
     res.json({ user: {
       id: user.id,
       fullname: `${user.first_name} ${user.last_name}`,
       email: user.email,
       is_admin: user.is_admin === 1 || user.is_admin === '1',
+      can_manage_billing: canManageBilling,
       company_id: user.company_id,
       company_name: user.company_name || 'Tiada',
       department_name: user.department_name || null,
@@ -423,7 +431,7 @@ router.get('/profile', async (req, res) => {
              u.address, u.position, u.profile_picture, u.status, u.email_verified,
              u.company_id, u.is_admin, c.company_name,
              (SELECT o.position FROM org_chart o WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS org_position,
-             (SELECT d.name FROM org_chart o JOIN departments d ON d.id = o.department_id
+             (SELECT d.name FROM org_chart o JOIN departments d ON d.id = o.department_id AND d.company_id = o.company_id
               WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS department_name
       FROM users u
       LEFT JOIN companies c ON c.id = u.company_id
@@ -515,7 +523,7 @@ router.get('/users/directory', async (req, res) => {
              u.is_admin, u.status,
              c.company_name,
              (SELECT o.position FROM org_chart o WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS position,
-             (SELECT d.name FROM org_chart o JOIN departments d ON d.id = o.department_id
+             (SELECT d.name FROM org_chart o JOIN departments d ON d.id = o.department_id AND d.company_id = o.company_id
               WHERE o.user_id = u.id AND o.company_id = u.company_id ORDER BY o.id DESC LIMIT 1) AS department_name
       FROM users u
       LEFT JOIN companies c ON c.id = u.company_id
@@ -535,17 +543,6 @@ router.get('/users/directory', async (req, res) => {
   } catch (err) {
     console.error('User directory search error:', err);
     return res.status(500).json({ success: false, message: 'Carian pengguna tidak berjaya.' });
-  }
-});
-
-// GET /api/test-db
-router.get('/test-db', async (req, res) => {
-  try {
-    await pool.query('SELECT 1');
-    res.send('DB connection OK!');
-  } catch (err) {
-    console.error(err);
-    res.status(500).send('DB connection FAILED!');
   }
 });
 

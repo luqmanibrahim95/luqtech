@@ -1,16 +1,14 @@
 const express = require('express');
-const router = express.Router();
 
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
 
-const pool = require('../db/db');
+const defaultPool = require('../db/db');
 
-const uploadFolder = path.join(
-    __dirname,
-    "../public/uploads/procedures"
-);
+function createProcedureRouter({pool=defaultPool,uploadFolder=path.join(__dirname,'../storage/procedures')}={}) {
+const router = express.Router();
 
 if (!fs.existsSync(uploadFolder)) {
     fs.mkdirSync(uploadFolder, { recursive: true });
@@ -24,13 +22,7 @@ const storage = multer.diskStorage({
 
     filename(req, file, cb) {
 
-        const ext = path.extname(file.originalname);
-
-        cb(
-            null,
-            Date.now() + ext
-        );
-
+        cb(null, crypto.randomUUID() + ".pdf");
     }
 
 });
@@ -38,6 +30,7 @@ const storage = multer.diskStorage({
 const upload = multer({
 
     storage,
+    limits: { fileSize: 25 * 1024 * 1024, files: 1 },
 
     fileFilter(req, file, cb) {
 
@@ -178,16 +171,16 @@ router.get('/:id', async (req, res) => {
         const [rows] = await pool.query(
             `SELECT *
              FROM procedures
-             WHERE id = ?`,
-            [req.params.id]
+             WHERE id = ? AND company_id = ?`,
+            [req.params.id, req.user.company_id]
         );
 
         const [forms] = await pool.query(
             `SELECT *
             FROM forms
-            WHERE linked_procedure_id = ?
+            WHERE linked_procedure_id = ? AND company_id = ?
             ORDER BY form_code`,
-            [req.params.id]
+            [req.params.id, req.user?.company_id]
         );
 
         if (rows.length === 0) {
@@ -230,11 +223,11 @@ router.put('/update/:id', async (req, res) => {
             `UPDATE procedures
              SET procedure_name = ?,
                  procedure_code = ?
-             WHERE id = ?`,
+             WHERE id = ? AND company_id = ?`,
             [
                 procedure_name,
                 procedure_code,
-                req.params.id
+                req.params.id, req.user.company_id
             ]
         );
 
@@ -263,8 +256,8 @@ router.delete('/delete/:id', async (req, res) => {
 
         await pool.query(
             `DELETE FROM procedures
-             WHERE id = ?`,
-            [req.params.id]
+             WHERE id = ? AND company_id = ?`,
+            [req.params.id, req.user.company_id]
         );
 
         res.json({
@@ -293,8 +286,8 @@ router.get('/detail/:id', async (req, res) => {
         const [rows] = await pool.query(
             `SELECT *
              FROM procedures
-             WHERE id = ?`,
-            [req.params.id]
+             WHERE id = ? AND company_id = ?`,
+            [req.params.id, req.user.company_id]
         );
 
         if (rows.length === 0) {
@@ -308,9 +301,9 @@ router.get('/detail/:id', async (req, res) => {
         const [forms] = await pool.query(
             `SELECT *
              FROM forms
-             WHERE linked_procedure_id = ?
+             WHERE linked_procedure_id = ? AND company_id = ?
              ORDER BY form_code`,
-            [req.params.id]
+            [req.params.id, req.user?.company_id]
         );
 
         res.json({
@@ -343,10 +336,10 @@ router.put('/content/:id', async (req, res) => {
         await pool.query(
             `UPDATE procedures
              SET content = ?
-             WHERE id = ?`,
+             WHERE id = ? AND company_id = ?`,
             [
                 content,
-                req.params.id
+                req.params.id, req.user.company_id
             ]
         );
 
@@ -371,7 +364,10 @@ router.put('/content/:id', async (req, res) => {
 // ===============================
 router.post(
     "/upload-pdf/:id",
-    upload.single("pdf"),
+    (req,res,next)=>upload.single("pdf")(req,res,error=>{
+        if(error)return res.status(error.code==='LIMIT_FILE_SIZE'?413:400).json({success:false,message:'PDF upload failed. Maximum size: 25 MB.'});
+        next();
+    }),
     async (req, res) => {
 
         try {
@@ -385,22 +381,39 @@ router.post(
 
             }
 
+            // Basic PDF signature validation. This is not a malware scanner.
+            const handle=await fs.promises.open(req.file.path,'r');
+            let isPdf;
+            try{
+                const header=Buffer.alloc(5);
+                const {bytesRead}=await handle.read(header,0,5,0);
+                isPdf=bytesRead===5&&header.toString('ascii')==='%PDF-';
+            }finally{await handle.close();}
+            if(!isPdf){
+                await fs.promises.unlink(req.file.path);
+                return res.status(400).json({success:false,message:'Fail bukan PDF yang sah.'});
+            }
+
             const pdfPath =
                 "/uploads/procedures/" + req.file.filename;
 
-            await pool.query(
+            const [result]=await pool.query(
 
                 `UPDATE procedures
                  SET pdf_file = ?
-                 WHERE id = ?`,
+                 WHERE id = ? AND company_id = ?`,
 
                 [
                     pdfPath,
-                    req.params.id
+                    req.params.id, req.user.company_id
                 ]
 
             );
 
+            if(!result.affectedRows){
+                await fs.promises.unlink(req.file.path);
+                return res.status(404).json({success:false});
+            }
             res.json({
 
                 success: true,
@@ -409,7 +422,7 @@ router.post(
             });
 
         } catch (err) {
-
+            if(req.file)await fs.promises.unlink(req.file.path).catch(()=>{});
             console.error(err);
 
             res.status(500).json({
@@ -423,4 +436,7 @@ router.post(
     }
 );
 
-module.exports = router;
+return router;
+}
+module.exports = createProcedureRouter();
+module.exports.createProcedureRouter = createProcedureRouter;

@@ -1,0 +1,11 @@
+/* A compact access notice follows the existing LUQTECH sidebar design. */
+.access-notice[hidden],#workGroupLabel[hidden],#sidebarNav [data-action][hidden],
+.workspace-sidebar-section[hidden]{display:none!important}
+.access-notice{margin:8px 9px 12px;padding:11px 12px;border:1px solid #d9e6d9;border-radius:9px;background:#f0f8f2;color:#266044;display:grid;gap:6px;font:12px/1.45 'Segoe UI',sans-serif;overflow-wrap:anywhere}
+.access-notice strong{font-size:13px}
+.access-notice[data-mode=grace],.access-notice[data-mode=read_only],.access-notice[data-mode=setup]{background:#fffbeb;border-color:#eadba7;color:#805617}
+.access-notice button{border:1px solid currentColor;background:transparent;color:inherit;border-radius:6px;padding:5px;font-size:11px;cursor:pointer}
+.sidebar-collapsed .access-notice{display:none}
+body[data-access-mode=read_only] .custom-menu-more-wrap,body[data-access-mode=read_only] .custom-menu-action{display:none!important}
+.access-landing{max-width:780px;margin:28px auto;background:white;border:1px solid #dfe6ef;border-radius:12px;padding:28px;color:#263e61}
+.access-landing h1{font-size:23px;margin:0 0 10px}.access-landing p{line-height:1.55;color:#56667c}

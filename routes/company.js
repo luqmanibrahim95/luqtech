@@ -3,6 +3,8 @@ const express = require('express');
 const pool = require('../db/db');
 const { generateCompanyCode } = require('../utils/helpers');
 const parseUser = require('../middleware/parseUser');
+const {lockCompany,removeGrantForDeparture}=require('../utils/billing_admins');
+const memberError=(status,message)=>Object.assign(Error(message),{status});
 
 const router = express.Router();
 
@@ -39,13 +41,19 @@ router.post('/register-company', async (req, res) => {
     return res.status(401).json({ success: false, message: 'Pengguna tidak sah.' });
   }
 
+  let connection;
   try {
-    const [existing] = await pool.query('SELECT id FROM companies WHERE company_name = ?', [company_name]);
+    connection=await pool.getConnection();
+    await connection.beginTransaction();
+    const [accounts]=await connection.query('SELECT company_id,email_verified,status FROM users WHERE id=? FOR UPDATE',[userId]);
+    if(!accounts.length||Number(accounts[0].email_verified)!==1||accounts[0].status!=='active')throw memberError(403,'Invalid account.');
+    if(accounts[0].company_id)throw memberError(409,'Leave your current company first.');
+    const [existing] = await connection.query('SELECT id FROM companies WHERE company_name = ?', [company_name]);
     if (existing.length > 0) {
-      return res.status(409).json({ success: false, message: 'Nama syarikat sudah wujud.' });
+      throw memberError(409,'Nama syarikat sudah wujud.');
     }
 
-    const [insertResult] = await pool.query(
+    const [insertResult] = await connection.query(
       `INSERT INTO companies (company_name, address, phone, email, company_code, created_by)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [
@@ -60,10 +68,17 @@ router.post('/register-company', async (req, res) => {
 
     const newCompanyId = insertResult.insertId;
 
-    await pool.query(
+    await connection.query(
       `UPDATE users SET company_id = ?, is_admin = 1 WHERE id = ?`,
       [newCompanyId, userId]
     );
+
+    const [assigned]=await connection.query('SELECT company_id FROM users WHERE id=?',[userId]);
+    if(String(assigned[0]?.company_id)!==String(newCompanyId))throw memberError(409,'Database company ID capacity requires review.');
+    // New companies have one initial selected admin; additional admins may be selected later.
+    await connection.query('DELETE FROM luqtech_billing_admins WHERE user_id=?',[userId]);
+    await connection.query('INSERT INTO luqtech_billing_admins(company_id,user_id) VALUES (?,?)',[newCompanyId,userId]);
+    await connection.commit();
 
     const updatedUser = {
       id: userId,
@@ -71,7 +86,8 @@ router.post('/register-company', async (req, res) => {
       email: user.email,
       company_id: newCompanyId,
       company_name: company_name,
-      is_admin: 1
+      is_admin: 1,
+      auth_version: user.auth_version
     };
 
     res.clearCookie('user', {
@@ -91,9 +107,10 @@ router.post('/register-company', async (req, res) => {
 
     res.json({ success: true, message: 'Syarikat berjaya didaftarkan dan anda kini admin!' });
   } catch (err) {
+    if(connection)await connection.rollback().catch(()=>{});
     console.error('Error register company:', err);
-    res.status(500).json({ success: false, message: 'Ralat server.' });
-  }
+    res.status(err.status||500).json({ success: false, message: err.status?err.message:'Ralat server.' });
+  }finally{if(connection)connection.release();}
 });
 
 // POST /api/join-request
@@ -166,53 +183,42 @@ router.get('/join-requests', async (req, res) => {
 router.post('/approve-request', async (req, res) => {
   const { request_id, approve } = req.body;
   const user = req.user;
-
-  if (!user || !user.is_admin || !user.company_id) {
-    return res.status(403).json({ success: false, message: 'Tidak dibenarkan.' });
-  }
-
+  if(!user||Number(user.is_admin)!==1||!user.company_id)return res.status(403).json({success:false,message:'Tidak dibenarkan.'});
+  let c;
   try {
-    const [rows] = await pool.query(
-      `SELECT * FROM join_requests WHERE id = ? AND company_id = ?`,
-      [request_id, user.company_id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Permintaan tidak dijumpai.' });
+    c=await pool.getConnection();await c.beginTransaction();await lockCompany(c,user.company_id);
+    const [actors]=await c.query("SELECT id FROM users WHERE id=? AND company_id=? AND is_admin='1' AND email_verified=1 AND status='active' FOR UPDATE",[user.id,user.company_id]);
+    if(!actors.length)throw memberError(403,'Tidak dibenarkan.');
+    const [rows]=await c.query("SELECT * FROM join_requests WHERE id=? AND company_id=? AND status='pending' FOR UPDATE",[request_id,user.company_id]);
+    if(!rows.length)throw memberError(404,'Permintaan tidak dijumpai.');
+    if(approve){
+      const [applicants]=await c.query('SELECT company_id,email_verified,status FROM users WHERE id=? FOR UPDATE',[rows[0].user_id]);
+      if(!applicants.length||applicants[0].company_id||Number(applicants[0].email_verified)!==1||applicants[0].status!=='active')throw memberError(409,'Applicant must be active, verified and not already in a company.');
+      await c.query('DELETE FROM luqtech_billing_admins WHERE user_id=?',[rows[0].user_id]);
+      await c.query('UPDATE users SET company_id=?,is_admin=NULL WHERE id=?',[user.company_id,rows[0].user_id]);
+      const [assigned]=await c.query('SELECT company_id FROM users WHERE id=?',[rows[0].user_id]);
+      if(String(assigned[0]?.company_id)!==String(user.company_id))throw memberError(409,'Database company ID capacity requires review.');
     }
-
-    const request = rows[0];
-
-    if (approve) {
-      await pool.query(`UPDATE users SET company_id = ? WHERE id = ?`, [user.company_id, request.user_id]);
-      await pool.query(`UPDATE join_requests SET status = 'approved' WHERE id = ?`, [request_id]);
-    } else {
-      await pool.query(`UPDATE join_requests SET status = 'rejected' WHERE id = ?`, [request_id]);
-    }
-
-    res.json({ success: true });
-  } catch (err) {
-    console.error('Error approve-request:', err);
-    res.status(500).json({ success: false, message: 'Ralat server.' });
-  }
+    await c.query('UPDATE join_requests SET status=? WHERE id=?',[approve?'approved':'rejected',request_id]);
+    await c.commit();res.json({success:true});
+  }catch(err){if(c)await c.rollback().catch(()=>{});console.error('Error approve-request:',err);res.status(err.status||500).json({success:false,message:err.status?err.message:'Ralat server.'});}finally{if(c)c.release();}
 });
 
-
 // POST /api/leave-company
-router.post('/leave-company', async (req, res) => {
-  const user = req.user;
-  if (!user || !user.email) {
-    return res.status(401).json({ success: false, message: 'Sesi tidak sah.' });
-  }
-
-  try {
-    await pool.query(`UPDATE users SET company_id = NULL WHERE email = ?`, [user.email]);
-    res.clearCookie('user');
-    res.json({ success: true });
-  } catch (err) {
-    console.error('Error leave company:', err);
-    res.status(500).json({ success: false, message: 'Ralat server.' });
-  }
+router.post('/leave-company', async (req,res)=>{
+  const user=req.user;
+  if(!user?.id)return res.status(401).json({success:false,message:'Sesi tidak sah.'});
+  let c;
+  try{
+    c=await pool.getConnection();await c.beginTransaction();
+    if(user.company_id)await lockCompany(c,user.company_id);
+    const [rows]=await c.query('SELECT company_id FROM users WHERE id=? FOR UPDATE',[user.id]);
+    if(!rows.length||String(rows[0].company_id||'')!==String(user.company_id||''))throw memberError(409,'Company membership changed. Refresh and retry.');
+    if(user.company_id)await removeGrantForDeparture(c,user.company_id,user.id,user.id);
+    await c.query('DELETE FROM luqtech_billing_admins WHERE user_id=?',[user.id]);
+    await c.query('UPDATE users SET company_id=NULL,is_admin=NULL,auth_version=COALESCE(auth_version,0)+1 WHERE id=?',[user.id]);
+    await c.commit();res.clearCookie('user',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'Strict',path:'/'});res.json({success:true});
+  }catch(err){if(c)await c.rollback().catch(()=>{});console.error('Error leave company:',err);res.status(err.status||500).json({success:false,message:err.status?err.message:'Ralat server.'});}finally{if(c)c.release();}
 });
 
 // GET /api/company-members → senarai pengguna dalam syarikat
@@ -251,6 +257,7 @@ async function offboard(req, res, demote) {
   try {
     c = await pool.getConnection();
     await c.beginTransaction();
+    await lockCompany(c,actor.company_id);
     const [users] = await c.query('SELECT id, company_id, is_admin, status FROM users WHERE company_id=? ORDER BY id FOR UPDATE',[actor.company_id]);
     const admins = users.filter(u=>Number(u.is_admin)===1 && u.status==='active');
     const target = users.find(u=>String(u.id)===targetId);
@@ -268,6 +275,7 @@ async function offboard(req, res, demote) {
       if (managers.includes(targetId)) await c.query('UPDATE sidebar_menus SET manage_targets=? WHERE id=? AND company_id=?',[JSON.stringify(managers.filter(id=>id!==targetId)),m.id,actor.company_id]);
       if (!demote && m.access_visibility==='members' && viewers.includes(targetId)) await c.query('UPDATE sidebar_menus SET access_targets=? WHERE id=? AND company_id=?',[JSON.stringify(viewers.filter(id=>id!==targetId)),m.id,actor.company_id]);
     }
+    await removeGrantForDeparture(c,actor.company_id,actor.id,targetId);
     await c.query(demote ? 'UPDATE users SET is_admin=NULL, auth_version=COALESCE(auth_version,0)+1 WHERE id=? AND company_id=?' : 'UPDATE users SET company_id=NULL, is_admin=NULL, auth_version=COALESCE(auth_version,0)+1 WHERE id=? AND company_id=?',[targetId,actor.company_id]);
     await c.commit();
     res.json({success:true});
@@ -300,7 +308,8 @@ router.post('/promote-admin', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Pengguna tidak sah atau sudah admin.' });
     }
 
-    await pool.query(`UPDATE users SET is_admin = 1 WHERE id = ?`, [user_id]);
+    const [updated]=await pool.query(`UPDATE users SET is_admin = 1 WHERE id = ? AND company_id = ? AND (is_admin=0 OR is_admin IS NULL)`, [user_id,admin.company_id]);
+    if(!updated.affectedRows)return res.status(409).json({success:false,message:'Membership changed. Refresh and retry.'});
     res.json({ success: true });
   } catch (err) {
     console.error('Error promote-admin:', err);
@@ -356,13 +365,13 @@ router.post('/update-company', async (req, res) => {
 router.post('/add-company-info', async (req, res) => {
   const user = req.user;
 
-  if (!user || !user.company_id) {
-    return res.status(401).json({ success: false, message: 'Sesi tidak sah.' });
+  if (!user || !user.company_id || Number(user.is_admin)!==1) {
+    return res.status(403).json({ success: false, message: 'Sesi tidak sah.' });
   }
 
   const { label, value } = req.body;
 
-  if (!label || !value) {
+  if (typeof label!=='string'||typeof value!=='string'||!label.trim()||!value.trim()) {
     return res.status(400).json({ success: false, message: 'Label dan nilai diperlukan.' });
   }
 
@@ -382,11 +391,13 @@ router.post('/add-company-info', async (req, res) => {
 router.post('/update-company-info', async (req, res) => {
   const user = req.user;
   const { id, value } = req.body;
+  if(typeof value!=='string')return res.status(400).json({success:false,message:'Invalid info value.'});
 
-  if (!user || !user.is_admin || !user.company_id) {
+  if (!user || Number(user.is_admin)!==1 || !user.company_id) {
     return res.status(403).json({ success: false, message: 'Tidak dibenarkan.' });
   }
 
+  if(!['string','number'].includes(typeof id)||!/^\d+$/.test(String(id))||!Number.isSafeInteger(Number(id))||Number(id)<=0)return res.status(400).json({success:false,message:'Invalid info ID.'});
   try {
     const [rows] = await pool.query(
       `SELECT * FROM company_infos WHERE id = ? AND company_id = ?`,
@@ -398,8 +409,8 @@ router.post('/update-company-info', async (req, res) => {
     }
 
     await pool.query(
-      `UPDATE company_infos SET value = ? WHERE id = ?`,
-      [value.trim(), id]
+      `UPDATE company_infos SET value = ? WHERE id = ? AND company_id = ?`,
+      [value.trim(), id,user.company_id]
     );
 
     res.json({ success: true });
@@ -413,10 +424,11 @@ router.post('/delete-company-info', async (req, res) => {
   const user = req.user;
   const { id } = req.body;
 
-  if (!user || !user.is_admin || !user.company_id) {
+  if (!user || Number(user.is_admin)!==1 || !user.company_id) {
     return res.status(403).json({ success: false, message: 'Tidak dibenarkan.' });
   }
 
+  if(!['string','number'].includes(typeof id)||!/^\d+$/.test(String(id))||!Number.isSafeInteger(Number(id))||Number(id)<=0)return res.status(400).json({success:false,message:'Invalid info ID.'});
   try {
     const [rows] = await pool.query(
       `SELECT * FROM company_infos WHERE id = ? AND company_id = ?`,
@@ -428,8 +440,8 @@ router.post('/delete-company-info', async (req, res) => {
     }
 
     await pool.query(
-      `DELETE FROM company_infos WHERE id = ?`,
-      [id]
+      `DELETE FROM company_infos WHERE id = ? AND company_id = ?`,
+      [id,user.company_id]
     );
 
     res.json({ success: true });

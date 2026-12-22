@@ -1,6 +1,7 @@
 const express = require('express');
+const defaultPool = require('../db/db');
+function createPlanningRouter(pool=defaultPool){
 const router = express.Router();
-const pool = require('../db/db');
 const { rescheduleCompanyTasks, normalizeOverrideDates } = require('../utils/planning_scheduler');
 
 // Validate and normalize task-specific dates that may be worked despite the project calendar.
@@ -40,7 +41,7 @@ router.get('/planning-tasks', async (req, res) => {
               t.parent_task_id,
               p.project_name
        FROM planning_tasks t
-       LEFT JOIN planning_projects p ON t.project_id = p.id
+       LEFT JOIN planning_projects p ON t.project_id = p.id AND p.company_id=t.company_id
        WHERE t.company_id = ?
        ORDER BY COALESCE(t.project_id, 0), COALESCE(t.sort_order, 0), t.id`,
       [user.company_id]
@@ -87,9 +88,18 @@ async function validateWbsParent(companyId, taskId, parentTaskId) {
   return parentId;
 }
 
+async function validateProject(companyId,value){
+  if(value==null||value==='')return null;
+  if(!['string','number'].includes(typeof value)||!/^\d+$/.test(String(value))||!Number.isSafeInteger(Number(value))||Number(value)<=0)
+    throw Object.assign(new Error('Invalid project ID.'),{httpStatus:400});
+  const [rows]=await pool.query('SELECT id FROM planning_projects WHERE id=? AND company_id=?',[Number(value),companyId]);
+  if(!rows.length)throw Object.assign(new Error('Project not found in this company.'),{httpStatus:404});
+  return Number(value);
+}
 // Tambah task baru
 router.post('/planning-tasks', async (req, res) => {
-  const user = req.user;
+  const user = requirePlanningAdmin(req,res);
+  if(!user)return;
   const { title, start, end, start_time, end_time, duration_value, duration_unit, color, project_id, scheduling_mode, parent_task_id, working_day_overrides } = req.body;
 
   if (!user || !user.company_id || !title || !start || !end) {
@@ -104,7 +114,7 @@ router.post('/planning-tasks', async (req, res) => {
     const startDateTime = `${start} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(start_time || '') ? start_time : '08:30'}:00`;
     const endDateTime = `${end} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(end_time || '') ? end_time : '16:30'}:00`;
     if (new Date(startDateTime.replace(' ','T')) > new Date(endDateTime.replace(' ','T'))) return res.status(400).json({success:false,message:'Finish date/time must be after start date/time.'});
-    const normalizedProjectId = project_id || null;
+    const normalizedProjectId = await validateProject(user.company_id,project_id);
     const normalizedParentId = await validateWbsParent(user.company_id, null, parent_task_id);
     const [orderRows] = await pool.query(
       `SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
@@ -121,6 +131,7 @@ router.post('/planning-tasks', async (req, res) => {
     await rescheduleAutoTasks(user.company_id);
     res.json({ success: true });
   } catch (err) {
+    if(err.httpStatus)return res.status(err.httpStatus).json({success:false,message:err.message});
     if (err.message && (err.message.startsWith('Working-day') || err.message.startsWith('Invalid additional working date'))) return res.status(400).json({ success: false, message: err.message });
     console.error('❌ Error insert task:', err);
     res.status(500).json({ success: false, message: 'SQL gagal' });
@@ -415,6 +426,8 @@ router.post('/planning-tasks/outline', async (req, res) => {
 
 // Update task
 router.patch('/planning-tasks/:id', async (req, res) => {
+  const user=requirePlanningAdmin(req,res);
+  if(!user)return;
   const { id } = req.params;
   const { title, start, end, start_time, end_time, duration_value, duration_unit, color, project_id, scheduling_mode, parent_task_id, progress, working_day_overrides } = req.body;
 
@@ -426,7 +439,7 @@ router.patch('/planning-tasks/:id', async (req, res) => {
     const startDateTime = `${start} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(start_time || '') ? start_time : '08:30'}:00`;
     const endDateTime = `${end} ${/^([01]\d|2[0-3]):[0-5]\d$/.test(end_time || '') ? end_time : '16:30'}:00`;
     if (new Date(startDateTime.replace(' ','T')) > new Date(endDateTime.replace(' ','T'))) return res.status(400).json({success:false,message:'Finish date/time must be after start date/time.'});
-    const normalizedProjectId = project_id || null;
+    const normalizedProjectId = await validateProject(user.company_id,project_id);
     const normalizedParentId = await validateWbsParent(req.user.company_id, id, parent_task_id);
     const [currentRows] = await pool.query(
       'SELECT project_id, sort_order, COALESCE(progress, 0) AS progress, working_day_overrides FROM planning_tasks WHERE id = ? AND company_id = ?',
@@ -462,6 +475,7 @@ router.patch('/planning-tasks/:id', async (req, res) => {
     await rescheduleAutoTasks(req.user.company_id);
     res.json({ success: true, progress: normalizedProgress });
   } catch (err) {
+    if(err.httpStatus)return res.status(err.httpStatus).json({success:false,message:err.message});
     if (err.message && (err.message.startsWith('Working-day') || err.message.startsWith('Invalid additional working date'))) return res.status(400).json({ success: false, message: err.message });
     console.error('❌ Error update task:', err);
     res.status(500).json({ success: false, error: 'Gagal kemaskini data' });
@@ -476,8 +490,8 @@ function requirePlanningAdmin(req, res) {
     res.status(401).json({ success: false, message: 'User not in a company.' });
     return null;
   }
-  if (!user.is_admin) {
-    res.status(403).json({ success: false, message: 'Only company admins can manage task dependencies.' });
+  if (Number(user.is_admin)!==1) {
+    res.status(403).json({ success: false, message: 'Only company admins can manage planning.' });
     return null;
   }
   return user;
@@ -897,4 +911,7 @@ router.put('/planning-task-values/:taskId', async (req, res) => {
   }
 });
 
-module.exports = router;
+return router;
+}
+module.exports = createPlanningRouter();
+module.exports.createPlanningRouter=createPlanningRouter;

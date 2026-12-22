@@ -172,7 +172,16 @@ router.post('/:menuId/notes', async (req, res) => {
 });
 
 // POST /api/workspace/:menuId/upload — upload a private workspace file
-router.post('/:menuId/upload', (req, res) => {
+router.post('/:menuId/upload', async (req,res,next)=>{
+  try{
+    const user=await getUser(req);
+    if(!user)return res.status(401).json({success:false,message:'Sila login dahulu.'});
+    const menuId=Number(req.params.menuId);
+    if(!Number.isSafeInteger(menuId)||menuId<=0)return res.status(400).json({success:false,message:'Folder tidak sah.'});
+    if(!await getAccessibleFolder(user,menuId))return res.status(404).json({success:false,message:'Folder tidak dijumpai atau tiada akses.'});
+    return next();
+  }catch(err){return safeError(res,err,'Gagal menyemak akses folder.');}
+}, (req, res) => {
   upload.single('workspace_file')(req, res, async err => {
     if (err) return res.status(400).json({ success: false, message: err.message || 'Upload gagal.' });
     let savedFile = req.file;
@@ -266,6 +275,7 @@ router.get('/download/:itemId', async (req, res) => {
     if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).send('Fail tidak dijumpai.');
     const filePath = path.join(STORAGE_DIR, path.basename(rows[0].storage_path || ''));
     if (!fs.existsSync(filePath)) return res.status(404).send('Fail fizikal tidak dijumpai.');
+    res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
     res.download(filePath, rows[0].file_name || rows[0].item_name);
   } catch (err) { console.error('Workspace download error:', err); res.status(500).send('Gagal memuat turun fail.'); }
 });

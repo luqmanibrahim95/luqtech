@@ -132,8 +132,8 @@ router.get('/detail/:id', async (req, res) => {
         const [formRows] = await pool.query(
             `SELECT *
              FROM forms
-             WHERE id = ?`,
-            [req.params.id]
+             WHERE id = ? AND company_id = ?`,
+            [req.params.id, req.user.company_id]
         );
 
         if (formRows.length === 0) {
@@ -313,10 +313,10 @@ router.get('/records/:formId', async (req, res) => {
 
         const [records] = await pool.query(
             `SELECT *
-             FROM form_records
-             WHERE form_id = ?
+             FROM form_records fr
+             WHERE fr.form_id = ? AND EXISTS (SELECT 1 FROM forms f WHERE f.id=fr.form_id AND f.company_id=?)
              ORDER BY submitted_at DESC`,
-            [req.params.formId]
+            [req.params.formId, req.user.company_id]
         );
 
         res.json({
@@ -350,8 +350,10 @@ router.get('/record/:id', async (req, res) => {
              FROM form_record_values rv
              JOIN form_fields ff
                 ON rv.field_id = ff.id
+             JOIN form_records fr ON fr.id=rv.record_id AND ff.form_id=fr.form_id
+             JOIN forms f ON f.id=fr.form_id AND f.company_id=?
              WHERE rv.record_id = ?`,
-            [req.params.id]
+            [req.user?.company_id, req.params.id]
         );
 
         res.json({
@@ -379,9 +381,9 @@ router.delete('/field/delete/:id', async (req, res) => {
     try {
 
         await pool.query(
-            `DELETE FROM form_fields
-             WHERE id = ?`,
-            [req.params.id]
+            `DELETE ff FROM form_fields ff JOIN forms f ON f.id=ff.form_id
+             WHERE ff.id = ? AND f.company_id = ?`,
+            [req.params.id, req.user.company_id]
         );
 
         res.json({
@@ -408,15 +410,15 @@ router.delete('/delete/:id', async (req, res) => {
     try {
 
         await pool.query(
-            `DELETE FROM form_fields
-             WHERE form_id = ?`,
-            [req.params.id]
+            `DELETE ff FROM form_fields ff JOIN forms f ON f.id=ff.form_id
+             WHERE ff.form_id = ? AND f.company_id = ?`,
+            [req.params.id, req.user.company_id]
         );
 
         await pool.query(
             `DELETE FROM forms
-             WHERE id = ?`,
-            [req.params.id]
+             WHERE id = ? AND company_id = ?`,
+            [req.params.id, req.user.company_id]
         );
 
         res.json({
@@ -453,12 +455,12 @@ router.put('/update/:id', async (req, res) => {
              SET form_code = ?,
                  form_name = ?,
                  linked_procedure_id = ?
-             WHERE id = ?`,
+             WHERE id = ? AND company_id = ?`,
             [
                 form_code,
                 form_name,
                 linked_procedure_id || null,
-                req.params.id
+                req.params.id, req.user.company_id
             ]
         );
 
@@ -490,12 +492,12 @@ router.put('/field/update/:id', async (req, res) => {
     try {
 
         await pool.query(
-            `UPDATE form_fields
-             SET field_label = ?
-             WHERE id = ?`,
+            `UPDATE form_fields ff JOIN forms f ON f.id=ff.form_id
+             SET ff.field_label = ?
+             WHERE ff.id = ? AND f.company_id = ?`,
             [
                 field_label,
-                req.params.id
+                req.params.id, req.user.company_id
             ]
         );
 
