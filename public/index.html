@@ -7,6 +7,8 @@
     <title>LUQTECH Portal</title>
 
     <link rel="stylesheet" href="css/index_style.css">
+    <link rel="stylesheet" href="/css/session.css?v=1">
+    <link rel="stylesheet" href="/css/legal_links.css">
 </head>
 <body>
 
@@ -20,6 +22,14 @@
 
         <p id="error" class="error" role="alert" aria-live="polite"></p>
 
+        <p id="sessionChecking" role="status">Checking your session…</p>
+        <button id="sessionRetry" type="button" hidden>Retry</button>
+        <div id="signedInPanel" hidden>
+            <p class="portal-session-message">You are already signed in.</p>
+            <button type="button" id="continueDashboard">Continue to Dashboard</button>
+            <button type="button" id="portalLogout" class="portal-logout">Log Keluar</button>
+        </div>
+        <div id="guestPanel" hidden>
         <form id="loginForm">
 
             <input
@@ -50,9 +60,16 @@
             <a href="signup.html">Sign up here</a>
         </p>
 
+        </div>
+
+        <nav class="legal-auth-links" aria-label="Legal information">
+            <a href="/terms.html">Terms of Service</a>
+            <span aria-hidden="true">·</span>
+            <a href="/privacy.html">Privacy Policy</a>
+        </nav>
     </div>
 
-    <script src="js/index.js"></script>
+    <script src="js/index.js?v=session-2"></script>
 
 </body>
 </html>

@@ -1,0 +1,20 @@
+.legal-auth-links {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .55rem;
+    margin-top: 1.35rem;
+    padding-top: .9rem;
+    border-top: 1px solid currentColor;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.login-box .legal-auth-links a, .signup-box .legal-auth-links a { font-size: 12px; }
+body.signup-with-legal { min-height:100vh; height:auto; box-sizing:border-box; padding-block:16px; }
+@media (max-width:520px) {
+    body.signup-with-legal { padding-inline:12px; }
+    body.signup-with-legal .signup-box { box-sizing:border-box; padding-inline:20px; }
+    body.signup-with-legal .signup-box input,
+    body.signup-with-legal .signup-box select { box-sizing:border-box; }
+}

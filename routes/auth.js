@@ -6,9 +6,11 @@ const fs = require('fs');
 const crypto = require('crypto');
 const pool = require('../db/db');
 const {hasPermission}=require('../utils/billing_admins');
+const companyRoles=require('../utils/company_roles');
 const { createRawToken, hashToken, isValidEmail } = require('../utils/auth_tokens');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../utils/email_service');
 
+const {createSession,revokeSession,cookieOptions}=require('../utils/auth_sessions');
 const router = express.Router();
 
 const profileUploadDir = path.join(__dirname, '..', 'storage', 'profiles');
@@ -40,12 +42,7 @@ function handleProfileAvatarUpload(req, res, next) {
 }
 
 
-const userCookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'Strict',
-  path: '/'
-};
+const userCookieOptions = cookieOptions();
 
 const VERIFY_TOKEN_HOURS = 24;
 const RESET_TOKEN_MINUTES = 30;
@@ -124,8 +121,10 @@ router.post('/login', async (req, res) => {
       auth_version: user.auth_version
     };
 
+    const token=await createSession(pool,user.id,user.auth_version);
+    await revokeSession(pool,req.authSession);
     res.clearCookie('user', userCookieOptions);
-    res.cookie('user', JSON.stringify(userInfo), { ...userCookieOptions, signed: true });
+    res.cookie('user', JSON.stringify({...userInfo,session_token:token}), { ...userCookieOptions, signed: true });
     res.json({ success: true, message: 'Login berjaya!', ...userInfo });
   } catch (error) {
     console.error('Login error:', error);
@@ -134,9 +133,12 @@ router.post('/login', async (req, res) => {
 });
 
 // POST /api/logout
-router.post('/logout', (req, res) => {
-  res.clearCookie('user', userCookieOptions);
-  res.json({ success: true });
+router.post('/logout', async (req, res, next) => {
+  try {
+    await revokeSession(pool,req.authSession);
+    res.clearCookie('user', userCookieOptions);
+    res.json({ success: true });
+  } catch(error) { next(error); }
 });
 
 // POST /api/signup
@@ -359,12 +361,16 @@ router.get('/check-user', async (req, res) => {
     const user = userRows[0];
     res.set('Cache-Control','no-store');
     const canManageBilling=await hasPermission(pool,user);
-    res.json({ user: {
+    const primary=await companyRoles.primaryId(pool,user.company_id);
+    const modulePermissions=await companyRoles.permissions(pool,user,primary);
+    res.json({ session: req.authSession?.times, user: {
       id: user.id,
       fullname: `${user.first_name} ${user.last_name}`,
       email: user.email,
       is_admin: user.is_admin === 1 || user.is_admin === '1',
       can_manage_billing: canManageBilling,
+      is_primary: companyRoles.isPrimary(user,primary),
+      module_permissions: modulePermissions,
       company_id: user.company_id,
       company_name: user.company_name || 'Tiada',
       department_name: user.department_name || null,

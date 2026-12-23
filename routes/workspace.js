@@ -89,7 +89,7 @@ router.get('/:menuId', async (req, res) => {
       `SELECT id, item_type, item_name, mime_type, file_size, created_at, updated_at
        FROM workspace_items WHERE menu_id = ? ORDER BY item_type, item_name`, [menuId]
     );
-    res.json({ success: true, folder, folders: visibleFolders, items });
+    res.json({ success: true, folder, folders: visibleFolders, items, can_manage:await access.contentManageable(pool,user,menuId) });
   } catch (err) { return safeError(res, err, 'Gagal memuatkan kandungan Workspace.'); }
 });
 
@@ -128,8 +128,8 @@ router.put('/items/:itemId/move', async (req, res) => {
     if (!sameWorkspace) {
       return res.status(403).json({ success: false, message: 'Item hanya boleh dipindahkan dalam Workspace yang sama.' });
     }
-    if (item.source_scope === 'company' && (!await access.manageable(pool,user,item.menu_id) || !await access.manageable(pool,user,destinationId))) {
-      return res.status(403).json({ success: false, message: 'Hanya admin syarikat boleh memindahkan item dalam Company Workspace.' });
+    if (item.source_scope === 'company' && (!await access.contentManageable(pool,user,item.menu_id) || !await access.contentManageable(pool,user,destinationId))) {
+      return res.status(403).json({ success: false, message: 'Manage permission required for both folders.' });
     }
     if (Number(item.menu_id) === destinationId) {
       return res.json({ success: true, message: 'Item sudah berada dalam folder ini.' });
@@ -156,6 +156,7 @@ router.post('/:menuId/notes', async (req, res) => {
     const menuId = Number(req.params.menuId);
     const folder = await getAccessibleFolder(user, menuId);
     if (!folder) return res.status(404).json({ success: false, message: 'Folder tidak dijumpai atau tiada akses.' });
+    if(!await access.contentManageable(pool,user,menuId))return res.status(403).json({success:false,message:'Manage permission required for this folder.'});
     const name = typeof req.body.item_name === 'string' ? req.body.item_name.trim() : '';
     const content = typeof req.body.note_content === 'string' ? req.body.note_content : '';
     if (!name || name.length > 150 || !content.trim() || content.length > 100000) {
@@ -179,6 +180,7 @@ router.post('/:menuId/upload', async (req,res,next)=>{
     const menuId=Number(req.params.menuId);
     if(!Number.isSafeInteger(menuId)||menuId<=0)return res.status(400).json({success:false,message:'Folder tidak sah.'});
     if(!await getAccessibleFolder(user,menuId))return res.status(404).json({success:false,message:'Folder tidak dijumpai atau tiada akses.'});
+    if(!await access.contentManageable(pool,user,menuId))return res.status(403).json({success:false,message:'Manage permission required for this folder.'});
     return next();
   }catch(err){return safeError(res,err,'Gagal menyemak akses folder.');}
 }, (req, res) => {
@@ -197,6 +199,7 @@ router.post('/:menuId/upload', async (req,res,next)=>{
         if (savedFile) fs.unlink(savedFile.path, () => {});
         return res.status(404).json({ success: false, message: 'Folder tidak dijumpai atau tiada akses.' });
       }
+      if(!await access.contentManageable(pool,user,menuId)){if(savedFile)fs.unlink(savedFile.path,()=>{});return res.status(403).json({success:false,message:'Manage permission required for this folder.'});}
       if (!savedFile) return res.status(400).json({ success: false, message: 'Sila pilih fail.' });
       const displayName = path.basename(savedFile.originalname).slice(0, 180);
       await pool.query(
@@ -291,8 +294,8 @@ router.delete('/items/:itemId', async (req, res) => {
        FROM workspace_items wi JOIN sidebar_menus sm ON sm.id = wi.menu_id WHERE wi.id = ?`, [itemId]
     );
     if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).json({ success: false, message: 'Item tidak dijumpai.' });
-    if (rows[0].menu_scope === 'company' && !await access.manageable(pool,user,rows[0].menu_id)) {
-      return res.status(403).json({ success: false, message: 'Hanya admin syarikat boleh memadam item dalam Company Workspace.' });
+    if (rows[0].menu_scope === 'company' && !await access.contentManageable(pool,user,rows[0].menu_id)) {
+      return res.status(403).json({ success: false, message: 'Manage permission required for this folder.' });
     }
     await pool.query('DELETE FROM workspace_items WHERE id = ?', [itemId]);
     if (rows[0].storage_path) fs.unlink(path.join(STORAGE_DIR, path.basename(rows[0].storage_path)), () => {});

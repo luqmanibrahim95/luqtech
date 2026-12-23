@@ -129,6 +129,31 @@
   const customMenuDropdown = document.getElementById('customMenuDropdown');
   let customMenus = [];
   let currentUser = null;
+  let navigationReady = false;
+  let sessionMarker;
+  // Restored documents can contain data from before logout or a permission change.
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) document.body.style.visibility = 'hidden';
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      document.body.style.visibility = 'hidden';
+      window.location.reload();
+    }
+  });
+  const roleLabel=u=>u?.is_primary?'Primary Administrator':u?.is_admin?'Administrator':'User';
+  const moduleLevel=key=>currentUser?.module_permissions?.[key] ?? (currentUser?.is_admin?'manage':'view');
+  window.luqModuleCanManage=key=>moduleLevel(key)==='manage'&& !['setup','read_only'].includes(accessState.mode);
+  window.luqModuleCanView=key=>moduleLevel(key)!=='none';
+  function syncModuleVisibility(){
+    for(const key of ['planning','forms','procedure']){
+      const button=document.querySelector('#sidebarNav [data-action="'+key+'"]');
+      if(button)button.hidden=setupMode()||moduleLevel(key)==='none';
+      document.body.dataset[key+'Write']=window.luqModuleCanManage(key)?'yes':'no';
+    }
+    const label=document.getElementById('workGroupLabel');
+    if(label)label.hidden=setupMode()||['planning','forms','procedure'].every(k=>moduleLevel(k)==='none');
+  }
   const canManageBilling=()=>Boolean(currentUser?.company_id&&currentUser?.is_admin&&currentUser?.can_manage_billing===true);
   let accessState = {enabled:false,mode:'full'};
   const setupMode=()=>accessState.enabled && accessState.mode==='setup';
@@ -157,32 +182,33 @@
     }
     const check=document.createElement('button');check.type='button';check.textContent='Check access';check.addEventListener('click',()=>window.refreshSubscriptionAccess?.());notice.append(check);
   }
-  function applyAccessState(state){
+  function applyAccessState(state, autoMenus=true){
     const wasSetup=setupMode();
+    if(JSON.stringify(accessState)===JSON.stringify(state) && document.body.dataset.accessMode) return;
     accessState=state;
     document.body.dataset.accessMode=state.enabled?state.mode:'off';
     showAccessNotice();
-    for(const key of ['planning','forms','procedure']) {
-      const button=document.querySelector('#sidebarNav [data-action="'+key+'"]');
-      if(button)button.hidden=setupMode();
-    }
-    const label=document.getElementById('workGroupLabel');if(label)label.hidden=setupMode();
+    syncModuleVisibility();
     setWorkspaceSectionVisibility();
-    if(setupMode())document.getElementById('customNavItems')?.replaceChildren();
-    else if(wasSetup&&currentUser)loadCustomMenus().catch(console.warn);
+    if(setupMode()){customMenus=[];document.getElementById('customNavItems')?.replaceChildren();}
+    else if(autoMenus&&wasSetup&&currentUser)loadCustomMenus().catch(console.warn);
   }
   function setWorkspaceSectionVisibility(){
     const section=document.querySelector('.workspace-sidebar-section');
     if(section)section.hidden=setupMode()||!document.getElementById('companyCentreNav').hidden;
   }
-  window.refreshSubscriptionAccess=async function(){
+  let accessRequestId=0;
+  window.refreshSubscriptionAccess=async function(isCurrent=()=>true, pending=null){
+    const checkId=++accessRequestId;
+    const isLatest=()=>isCurrent()&&checkId===accessRequestId;
     try{
-      const response=await fetch('/api/access/status',{cache:'no-store'});
-      if(!response.ok)throw Error('Access status unavailable');
+      const response=await (pending || fetch('/api/access/status',{cache:'no-store'}));
+      if(!response?.ok)throw Error('Access status unavailable');
       const state=await response.json();
-      applyAccessState(state);
+      if(isLatest()) applyAccessState(state, !pending);
       return state;
     }catch(error){
+      if(!isLatest())return accessState;
       applyAccessState({enabled:true,mode:'setup',reason:'verification_needed'});
       const notice=document.getElementById('subscriptionAccessNotice');
       if(notice){const text=notice.querySelector('span');if(text)text.textContent=canManageBilling()?'Unable to verify access. Use Billing or Check access to retry.':'Unable to verify access. Check access or contact a billing administrator.';}
@@ -202,9 +228,57 @@
   const visibility=document.getElementById('workspaceVisibility');
   const targetBox=document.getElementById('workspaceTargets');
   const managerMode=document.getElementById('workspaceManageMode'), managerBox=document.getElementById('workspaceManagers');
-  function managerEntries(){return (accessDirectory.members||[]).filter(m=>Number(m.is_admin)===1);}
+  const permissionMode=document.getElementById('workspacePermissionMode');
+  const workspaceEditTabs=Array.from(customForm.querySelectorAll('[data-workspace-edit-tab]'));
+  const workspaceEditPanels=Array.from(customForm.querySelectorAll('[data-workspace-edit-panel]'));
+  let workspaceEditOpener=null;
+  function setWorkspaceEditTab(key,focusTab=false){
+    const selected=workspaceEditTabs.find(b=>b.dataset.workspaceEditTab===key)||workspaceEditTabs[0];
+    for(const b of workspaceEditTabs){
+      b.setAttribute('aria-selected',String(b===selected));
+      b.tabIndex=b===selected?0:-1;
+    }
+    for(const p of workspaceEditPanels)p.hidden=p.dataset.workspaceEditPanel!==selected.dataset.workspaceEditTab;
+    customForm.querySelector('.workspace-edit-body').scrollTop=0;
+    if(focusTab)selected.focus({preventScroll:true});
+  }
+  for(const b of workspaceEditTabs){
+    b.addEventListener('click',()=>setWorkspaceEditTab(b.dataset.workspaceEditTab));
+    b.addEventListener('keydown',e=>{
+      const i=workspaceEditTabs.indexOf(b);
+      const next=e.key==='ArrowRight'?(i+1)%workspaceEditTabs.length:
+        e.key==='ArrowLeft'?(i+workspaceEditTabs.length-1)%workspaceEditTabs.length:
+        e.key==='Home'?0:e.key==='End'?workspaceEditTabs.length-1:-1;
+      if(next!==-1){e.preventDefault();setWorkspaceEditTab(workspaceEditTabs[next].dataset.workspaceEditTab,true);}
+    });
+  }
+  document.getElementById('workspaceEditGoVisibility').addEventListener('click',()=>setWorkspaceEditTab('visibility',true));
+  // Native form validation still covers fields on inactive tabs; reveal the failing field before focus.
+  customForm.addEventListener('invalid',e=>{
+    const pane=e.target.closest('[data-workspace-edit-panel]');
+    if(pane?.hidden)setWorkspaceEditTab(pane.dataset.workspaceEditPanel);
+  },true);
+  let afterFolderSave=null;
+  function syncInheritance(){
+    const eligible=customScope.value==='company'&&Boolean(editingMenuId?editingRecord?.parent_id:customParent.value);
+    document.getElementById('workspaceInheritanceWrap').hidden=!eligible;
+    if(!eligible)permissionMode.value='custom';
+    const inherited=permissionMode.value==='inherit';
+    document.getElementById('workspaceInheritanceHint').hidden=!inherited;
+    document.getElementById('workspaceCustomPolicy').hidden=inherited;
+    document.getElementById('workspaceManagementPolicy').hidden=inherited||customScope.value!=='company';
+    document.getElementById('workspaceManagementInherited').hidden=!inherited;
+    document.getElementById('workspaceManagementPersonal').hidden=customScope.value==='company';
+  }
+  permissionMode.addEventListener('change',syncInheritance);
+  customParent.addEventListener('change',()=>{
+    if(!editingMenuId)permissionMode.value=customScope.value==='company'&&customParent.value?'inherit':'custom';
+    syncInheritance();
+  });
+  customScope.addEventListener('change',syncInheritance);
+  function managerEntries(){return accessDirectory.members||[];}
   function syncManagerVisibility(){
-    const ids=new Set(customScope.value!=='company'?[]:managerMode.value==='all'?managerEntries().map(m=>String(m.id)):Array.from(managerBox.querySelectorAll("input:checked"),x=>x.value));
+    const ids=new Set(customScope.value!=='company'?[]:managerMode.value==='all'?managerEntries().filter(m=>Number(m.is_admin)===1).map(m=>String(m.id)):Array.from(managerBox.querySelectorAll("input:checked"),x=>x.value));
     for(const x of targetBox.querySelectorAll("input[type=checkbox]")){const forced=visibility.value==='members'&&ids.has(x.value);if(forced&&!x.disabled)x.dataset.manual=String(x.checked);if(!forced&&x.disabled)x.checked=x.dataset.manual==='true';if(forced)x.checked=true;x.disabled=forced;x.title=forced?'Folder manager has automatic access':'';}
     targetBox.refreshSelection?.();
   }
@@ -214,7 +288,7 @@
     if(managerBox.hidden){syncManagerVisibility();return;}
     values=values.map(String).filter(id=>managerEntries().some(m=>String(m.id)===id));
     if(!values.length){const own=managerEntries().find(m=>String(m.id)===String(currentUser?.id));if(own)values=[String(own.id)];}
-    renderSelectionPanel(managerBox, (accessDirectory.members||[]).filter(m=>Number(m.is_admin)===1), values, 'Search administrator or User ID...', m=>`${m.first_name} ${m.last_name} · LQT-${String(m.id).padStart(6,'0')}`);
+    renderSelectionPanel(managerBox, managerEntries(), values, 'Search user or User ID...', m=>`${m.first_name} ${m.last_name} · ${Number(m.is_admin)===1?'Admin':'User'} · LQT-${String(m.id).padStart(6,'0')}`);
     syncManagerVisibility();
   }
   managerMode.addEventListener('change',()=>renderManagers([currentUser?.id]));
@@ -281,15 +355,25 @@
   }
   visibility.addEventListener('change', () => renderTargets());
   customScope.addEventListener('change', () => renderTargets());
-  async function showCustomModal(menu = null) {
-    try{await getManageData();}catch(e){alert(e.message);return;}
+  async function showCustomModal(menu = null, onSave = null, initialTab = 'general') {
+    const panel = mainContent;
+    const opener=document.activeElement;
+    try{await getManageData();}catch(e){if(panel.isConnected)alert(e.message);return;}
+    if(!panel.isConnected)return;
+    if(menu){
+      menu=managedMenus.find(m=>String(m.id)===String(menu.id));
+      if(!menu){alert('Folder settings access changed. Reload and try again.');return;}
+    }
     editingRecord=menu;
+    afterFolderSave=onSave;
+    workspaceEditOpener=opener;
 
     if (!customBackdrop || !customForm) return;
     editingMenuId = menu ? Number(menu.id) : null;
     customForm.reset();
     customMessage.textContent = '';
-    customTitle.textContent = menu ? 'Edit Custom Menu' : 'Add Custom Menu';
+    customTitle.textContent = menu ? (menu.menu_type==='folder'?'Folder Settings':menu.menu_type==='link'?'Link Settings':'Menu Settings') : 'Add Custom Menu';
+    document.getElementById('customMenuSubtitle').textContent=menu?menu.menu_name:'Create a folder or link in your workspace.';
     if (customSaveButton) customSaveButton.textContent = menu ? 'Simpan Perubahan' : 'Simpan Menu';
 
     if (menu) {
@@ -314,14 +398,23 @@
     managerMode.value=menu?.manage_mode||'all';managerBox.replaceChildren();targetBox.replaceChildren();targetBox.refreshSelection=null;
     visibility.value=menu?.access_visibility||'all';let values=[];try{values=JSON.parse(menu?.access_targets||'[]')}catch(e){}
     managerMode.value=menu?.manage_mode||'all';let managers=[];try{managers=JSON.parse(menu?.manage_targets||'[]')}catch{}renderManagers(managers);renderTargets(values);
+    // Refresh after assigning the final type and scope (also handles hidden parent folders).
+    updateCustomForm();
     customParent.value=menu?.parent_id||'';customParent.disabled=!!menu;
+    permissionMode.value=menu?.permission_mode||'custom';syncInheritance();
     customBackdrop.hidden = false;
-    customForm.querySelector(".workspace-edit-body").scrollTop = 0;
-    customForm.querySelector('[name="menu_name"]')?.focus();
+    setWorkspaceEditTab(initialTab);
+    if(initialTab==='general')customForm.querySelector('[name="menu_name"]')?.focus();
+    else workspaceEditTabs.find(b=>b.dataset.workspaceEditTab===initialTab)?.focus();
   }
 
+  window.openWorkspacePermissionsEditor=(id,onSave)=>showCustomModal({id},onSave,'visibility');
   function hideCustomModal() {
+    afterFolderSave=null;
+    const wasOpen=customBackdrop&&!customBackdrop.hidden;
     if (customBackdrop) customBackdrop.hidden = true;
+    if(wasOpen&&workspaceEditOpener?.isConnected&&workspaceEditOpener.getClientRects().length)workspaceEditOpener.focus({preventScroll:true});
+    workspaceEditOpener=null;
     editingMenuId = null;
     customParent.disabled=false;
     if (customForm?.elements.menu_scope) customForm.elements.menu_scope.disabled = false;
@@ -330,13 +423,17 @@
 
   function updateCustomForm() {
     const isLink = customType?.value === 'link';
-    if (customUrlWrap) customUrlWrap.hidden = !isLink;
+    if (customUrlWrap) {
+      customUrlWrap.hidden = !isLink;
+      customUrlWrap.querySelector('input').disabled=!isLink;
+    }
     if (!customParent || !customScope) return;
 
     const parentOptions = customMenus.filter(menu =>
       menu.menu_type === 'folder' && menu.menu_scope === customScope.value &&
       Number(menu.id) !== Number(editingMenuId)
     );
+    const previousParent=customParent.value;
     customParent.replaceChildren();
     const rootOption = document.createElement('option');
     rootOption.value = '';
@@ -348,14 +445,29 @@
       option.textContent = menu.menu_name;
       customParent.appendChild(option);
     });
-    if (customParentWrap) customParentWrap.hidden = parentOptions.length === 0;
+    const existingParent=editingMenuId?editingRecord?.parent_id:null;
+    if(existingParent!=null&&!parentOptions.some(p=>String(p.id)===String(existingParent))){
+      const option=document.createElement('option');
+      option.value=existingParent;
+      option.textContent=managedMenus.find(m=>String(m.id)===String(existingParent))?.menu_name||'Current parent folder';
+      customParent.appendChild(option);
+    }
+    customParent.value=existingParent??previousParent;
+    if(!customParent.value)customParent.value='';
+    if (customParentWrap) customParentWrap.hidden = !editingMenuId&&parentOptions.length === 0;
+    syncInheritance();
   }
 
-  async function loadCustomMenus() {
+  let menuRequestId=0;
+  async function loadCustomMenus(isCurrent=()=>true, onlyIfChanged=false) {
+    const checkId=++menuRequestId;
     const response = await fetch('/api/sidebar');
     if (!response.ok) throw new Error('Tidak dapat mengambil custom menu.');
     const data = await response.json();
-    customMenus = data.menus || [];
+    if(!isCurrent() || checkId!==menuRequestId || setupMode()) return;
+    const nextMenus = data.menus || [];
+    if(onlyIfChanged && JSON.stringify(nextMenus)===JSON.stringify(customMenus))return;
+    customMenus = nextMenus;
     renderCustomMenus();
     updateCustomForm();
   }
@@ -497,7 +609,10 @@
   // ========================================
   // WORKSPACE CONTENT PANEL
   // ========================================
-  const mainContent = document.getElementById('mainContent');
+  let mainContent = document.getElementById('mainContent');
+  let routeLifetime = new AbortController();
+  window.luqRouteSignal = () => routeLifetime.signal;
+  let folderRequest = 0;
   let activeWorkspaceFolderId = null;
 
   function escapeWorkspaceHtml(value) {
@@ -527,17 +642,32 @@
     const id = Number(folderId);
     if (!Number.isSafeInteger(id) || id <= 0) return;
 
+    const panel = mainContent;
+    const request = ++folderRequest;
+    activeWorkspaceFolderId = id;
     mainContent.innerHTML = '<div class="workspace-loading">Memuatkan Workspace...</div>';
     try {
       const response = await fetch(`/api/workspace/${id}`);
       const data = await response.json();
+      if (!panel.isConnected || request !== folderRequest) return;
       if (!response.ok || !data.success) throw new Error(data.message || 'Gagal memuatkan folder.');
 
       activeWorkspaceFolderId = id;
       nav?.querySelectorAll('.sidebar-link').forEach(button => { button.classList.remove('active'); button.removeAttribute('aria-current'); });
       setWorkspaceActive(id);
+      // Make the current folder visible in the sidebar after Back/Forward or refresh.
+      let parent = document.querySelector('.custom-menu-item[data-menu-id="' + id + '"]')?.parentElement;
+      while (parent?.classList.contains('custom-menu-children')) {
+        const wrapper = parent.parentElement;
+        wrapper.classList.add('is-open');
+        wrapper.querySelector(':scope > .custom-menu-row .custom-menu-chevron-btn')
+          ?.setAttribute('aria-expanded', 'true');
+        parent = wrapper.parentElement;
+      }
+      saveExpandedFolders();
       renderWorkspace(data);
     } catch (error) {
+      if (!panel.isConnected || request !== folderRequest) return;
       mainContent.innerHTML = `
         <section class="workspace-card workspace-error">
           <h2>Workspace tidak dapat dibuka</h2>
@@ -553,6 +683,7 @@
     const folder = data.folder || {};
     const folders = data.folders || [];
     const items = data.items || [];
+    const canManage=data.can_manage===true&&!['setup','read_only'].includes(accessState.mode);
     const pathItems = getWorkspacePath(folder);
     const entries = [
       ...folders.map(child => ({ ...child, entry_type: 'folder', display_name: child.menu_name || '' })),
@@ -574,7 +705,7 @@
             <h1>${escapeWorkspaceHtml(folder.menu_name || 'Folder')}</h1>
             <p>Urus folder, dokumen, fail dan nota dalam satu tempat.</p>
           </div>
-          <div class="workspace-toolbar">
+          <div class="workspace-toolbar" ${canManage?'':'hidden'}>
             <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceUploadBtn">＋ Upload File</button>
             <button type="button" class="workspace-btn workspace-btn-primary" id="workspaceNewNoteBtn">＋ New Note</button>
             <input type="file" id="workspaceFileInput" hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp">
@@ -661,22 +792,23 @@
               <small>${detail}</small>
             </button>
             <span class="workspace-entry-meta">${isNote ? 'Nota' : formatWorkspaceSize(entry.file_size)}</span>
-            <button type="button" class="workspace-icon-btn" title="Padam item" aria-label="Padam ${escapeWorkspaceHtml(entry.display_name)}" data-delete-item="${Number(entry.id)}">×</button>
+            <button type="button" ${canManage?'':'hidden'} class="workspace-icon-btn" title="Padam item" aria-label="Padam ${escapeWorkspaceHtml(entry.display_name)}" data-delete-item="${Number(entry.id)}">×</button>
           </div>`;
       }).join('');
 
       list.querySelectorAll('[data-workspace-folder-row]').forEach(row => {
         const folderId = Number(row.dataset.workspaceFolderRow);
-        attachWorkspaceDraggable(row, { type: 'folder', id: folderId });
-        attachWorkspaceDropTarget(row, folderId);
+        const menu=customMenus.find(m=>Number(m.id)===folderId);
+        if(menu?.can_manage)attachWorkspaceDraggable(row, { type: 'folder', id: folderId });
+        if(menu?.can_manage_content||menu?.can_manage)attachWorkspaceDropTarget(row, folderId);
       });
       list.querySelectorAll('[data-workspace-item-row]').forEach(row => {
         const itemId = Number(row.dataset.workspaceItemRow);
         const item = items.find(entry => Number(entry.id) === itemId);
-        if (item) attachWorkspaceDraggable(row, { type: item.item_type === 'note' ? 'note' : 'file', id: itemId });
+        if (item&&canManage) attachWorkspaceDraggable(row, { type: item.item_type === 'note' ? 'note' : 'file', id: itemId });
       });
       list.querySelectorAll('[data-open-folder]').forEach(button =>
-        button.addEventListener('click', () => loadWorkspaceFolder(button.dataset.openFolder)));
+        button.addEventListener('click', () => openWorkspaceRoute(button.dataset.openFolder)));
       list.querySelectorAll('[data-item-id]').forEach(button => {
         button.addEventListener('click', () => {
           if (button.dataset.itemType === 'note') openWorkspaceNote(button.dataset.itemId);
@@ -689,7 +821,7 @@
     }
 
     mainContent.querySelectorAll('[data-crumb-id]').forEach(button =>
-      button.addEventListener('click', () => loadWorkspaceFolder(button.dataset.crumbId)));
+      button.addEventListener('click', () => openWorkspaceRoute(button.dataset.crumbId)));
     document.getElementById('workspaceUploadBtn')?.addEventListener('click', () =>
       document.getElementById('workspaceFileInput')?.click());
     document.getElementById('workspaceFileInput')?.addEventListener('change', uploadWorkspaceFile);
@@ -700,8 +832,10 @@
   }
 
   async function openWorkspacePdf(itemId, itemName) {
+    const panel = mainContent;
     if (!mainContent) return;
     const folderId = activeWorkspaceFolderId;
+    const canManage=customMenus.some(m=>Number(m.id)===Number(folderId)&&m.can_manage_content)&&!['setup','read_only'].includes(accessState.mode);
     mainContent.innerHTML = `
       <section class="workspace-pdf-viewer">
         <div class="workspace-pdf-toolbar">
@@ -709,7 +843,7 @@
           <div class="workspace-pdf-title" title="${escapeWorkspaceHtml(itemName)}">📕 ${escapeWorkspaceHtml(itemName)}</div>
           <div class="workspace-pdf-actions">
             <a class="workspace-btn workspace-btn-secondary" href="/api/workspace/download/${Number(itemId)}">↓ Download</a>
-            <button type="button" class="workspace-btn workspace-btn-danger" id="pdfDeleteBtn">× Delete</button>
+            <button type="button" ${canManage?'':'hidden'} class="workspace-btn workspace-btn-danger" id="pdfDeleteBtn">× Delete</button>
           </div>
         </div>
         <iframe class="workspace-pdf-frame" title="PDF preview: ${escapeWorkspaceHtml(itemName)}" src="/api/workspace/preview/${Number(itemId)}"></iframe>
@@ -721,9 +855,11 @@
       try {
         const response = await fetch(`/api/workspace/items/${Number(itemId)}`, { method: 'DELETE' });
         const result = await response.json();
+      if (!panel.isConnected) return;
         if (!response.ok || !result.success) throw new Error(result.message || 'Gagal memadam fail.');
         await loadWorkspaceFolder(folderId);
       } catch (error) {
+      if (!panel.isConnected) return;
         window.alert(error.message || 'Gagal memadam fail.');
       }
     });
@@ -744,6 +880,7 @@
   }
 
   async function createWorkspaceNote() {
+    const panel = mainContent;
     const itemName = window.prompt('Nama nota:');
     if (!itemName || !itemName.trim()) return;
     const content = window.prompt('Kandungan nota:');
@@ -755,17 +892,21 @@
         body: JSON.stringify({ item_name: itemName.trim(), note_content: content })
       });
       const result = await response.json();
+      if (!panel.isConnected) return;
       if (!response.ok || !result.success) throw new Error(result.message || 'Gagal menyimpan nota.');
       await loadWorkspaceFolder(activeWorkspaceFolderId);
     } catch (error) {
+      if (!panel.isConnected) return;
       setWorkspaceStatus(error.message, true);
     }
   }
 
   async function openWorkspaceNote(itemId) {
+    const panel = mainContent;
     try {
       const response = await fetch(`/api/workspace/note/${itemId}`);
       const result = await response.json();
+      if (!panel.isConnected) return;
       if (!response.ok || !result.success) throw new Error(result.message || 'Nota tidak dapat dibuka.');
       const note = result.note || {};
       const backdrop = document.createElement('div');
@@ -782,12 +923,15 @@
       backdrop.querySelector('button')?.addEventListener('click', close);
       backdrop.addEventListener('click', event => { if (event.target === backdrop) close(); });
       document.body.appendChild(backdrop);
+      routeLifetime.signal.addEventListener('abort', close, {once:true});
     } catch (error) {
+      if (!panel.isConnected) return;
       setWorkspaceStatus(error.message, true);
     }
   }
 
   async function uploadWorkspaceFile(event) {
+    const panel = mainContent;
     const file = event.target.files?.[0];
     if (!file) return;
     const formData = new FormData();
@@ -798,9 +942,11 @@
         body: formData
       });
       const result = await response.json();
+      if (!panel.isConnected) return;
       if (!response.ok || !result.success) throw new Error(result.message || 'Upload gagal.');
       await loadWorkspaceFolder(activeWorkspaceFolderId);
     } catch (error) {
+      if (!panel.isConnected) return;
       setWorkspaceStatus(error.message, true);
     } finally {
       event.target.value = '';
@@ -808,19 +954,31 @@
   }
 
   async function deleteWorkspaceItem(itemId) {
+    const panel = mainContent;
     const item = document.querySelector(`[data-delete-item="${Number(itemId)}"]`)?.closest('.workspace-item-row');
     const itemName = item?.querySelector('strong')?.textContent || 'item ini';
     if (!window.confirm(`Padam "${itemName}"? Tindakan ini tidak boleh dibuat asal.`)) return;
     try {
       const response = await fetch(`/api/workspace/items/${itemId}`, { method: 'DELETE' });
       const result = await response.json();
+      if (!panel.isConnected) return;
       if (!response.ok || !result.success) throw new Error(result.message || 'Gagal memadam item.');
       await loadWorkspaceFolder(activeWorkspaceFolderId);
     } catch (error) {
+      if (!panel.isConnected) return;
       setWorkspaceStatus(error.message, true);
     }
   }
 
+  function expandedFoldersKey() {
+    return 'luqtech-expanded-folders:' + currentUser?.id + ':' + (currentUser?.company_id || 'personal');
+  }
+  function saveExpandedFolders() {
+    try {
+      const ids = Array.from(document.querySelectorAll('#customNavItems .custom-menu-item.is-open'), wrapper => Number(wrapper.dataset.menuId));
+      sessionStorage.setItem(expandedFoldersKey(), JSON.stringify(ids.filter(Number.isSafeInteger)));
+    } catch { /* Navigation still works without browser storage. */ }
+  }
   function renderCustomMenus() {
     const host = document.getElementById('customNavItems');
     const heading = document.getElementById('customMenuHeading');
@@ -835,6 +993,12 @@
         .filter(Boolean)
         .map(Number)
     );
+
+    // Native document navigation also restores this tab's expanded sidebar folders.
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(expandedFoldersKey()) || '[]');
+      if (Array.isArray(saved)) saved.filter(Number.isSafeInteger).forEach(id => expandedFolderIds.add(id));
+    } catch { /* Use the existing DOM state when storage is unavailable. */ }
 
     host.replaceChildren();
     // Kekalkan tajuk WORKSPACE dan menu tiga titik walaupun belum ada folder.
@@ -854,8 +1018,8 @@
         wrapper.className = 'custom-menu-item';
         wrapper.dataset.menuId = String(menu.id);
         if (menu.menu_type === 'folder') {
-          attachWorkspaceDraggable(wrapper, { type: 'folder', id: Number(menu.id) });
-          attachWorkspaceDropTarget(wrapper, Number(menu.id));
+          if(menu.can_manage)attachWorkspaceDraggable(wrapper, { type: 'folder', id: Number(menu.id) });
+          if(menu.can_manage_content||menu.can_manage)attachWorkspaceDropTarget(wrapper, Number(menu.id));
         }
         const row = document.createElement('div');
         row.className = 'custom-menu-row';
@@ -879,7 +1043,7 @@
         if (menu.menu_type === 'folder') {
           button.classList.add('custom-menu-folder');
           button.dataset.folderId = menu.id;
-          button.addEventListener('click', () => loadWorkspaceFolder(menu.id));
+          button.addEventListener('click', () => openWorkspaceRoute(menu.id));
 
           if (children.length) {
             const chevron = document.createElement('button');
@@ -893,6 +1057,7 @@
               event.stopPropagation();
               const isOpen = wrapper.classList.toggle('is-open');
               chevron.setAttribute('aria-expanded', String(isOpen));
+              saveExpandedFolders();
             });
             row.appendChild(chevron);
           }
@@ -1016,6 +1181,7 @@
   }
 
   async function deleteCustomMenu(menu) {
+    const panel = mainContent;
     const hasChildren = customMenus.some(
       item => Number(item.parent_id) === Number(menu.id)
     );
@@ -1054,7 +1220,7 @@
 
       // Jika folder yang sedang dibuka dipadam,
       // kembali ke folder induknya.
-      if (wasActiveWorkspaceFolder) {
+      if (wasActiveWorkspaceFolder && panel.isConnected) {
         if (
           parentFolderId &&
           customMenus.some(item =>
@@ -1062,18 +1228,14 @@
             item.menu_type === 'folder'
           )
         ) {
-          await loadWorkspaceFolder(parentFolderId);
+          openWorkspaceRoute(parentFolderId, true);
         } else {
           activeWorkspaceFolderId = null;
 
           document.querySelectorAll('.custom-menu-main')
             .forEach(button => button.classList.remove('active'));
 
-          if (typeof window.loadPlanningCalendar === 'function') {
-            window.loadPlanningCalendar();
-          } else if (mainContent) {
-            mainContent.innerHTML = '';
-          }
+          navigate(defaultAction(), true);
         }
       }
     } catch (error) {
@@ -1097,10 +1259,12 @@
 
   const manageButton=document.createElement('button');manageButton.type='button';manageButton.className='add-custom-menu';manageButton.textContent='⚙ Manage Workspace';customMenuDropdown.append(manageButton);
   manageButton.addEventListener('click', async () => {
+    const routePanel = mainContent;
+    const signal = routeLifetime.signal;
     closeCustomMenuDropdown();
     try {
       await getManageData();
-      if (document.querySelector('.workspace-manager-backdrop')) return;
+      if (!routePanel.isConnected || document.querySelector('.workspace-manager-backdrop')) return;
       const el = (tag, cls, value) => { const n = document.createElement(tag); if(cls) n.className=cls; if(value != null) n.textContent=value; return n; };
       const overlay=el('div','custom-menu-backdrop workspace-manager-backdrop');
       const panel=el('section','custom-menu-modal workspace-manager');
@@ -1112,18 +1276,20 @@
       const records=managedMenus.filter(m=>Number(m.is_active)===1);
       const map=new Map(records.map(m=>[String(m.id),m]));
       const path=m=>{const names=[], seen=new Set([String(m.id)]); let p=m; while(p.parent_id!=null){const id=String(p.parent_id); if(seen.has(id))break; seen.add(id); p=map.get(id); if(!p)break; names.unshift(p.menu_name);} return names;};
-      const hidden=m=>m.access_visibility==='hidden'||(()=>{let p=m;const seen=new Set();while(p.parent_id!=null){const id=String(p.parent_id);if(seen.has(id))break;seen.add(id);p=map.get(id);if(!p)break;if(p.access_visibility==='hidden')return true;}return false;})();
+      const hidden=m=>(m.permission_mode!=='inherit'&&m.access_visibility==='hidden')||(()=>{let p=m;const seen=new Set();while(p.parent_id!=null){const id=String(p.parent_id);if(seen.has(id))break;seen.add(id);p=map.get(id);if(!p)break;if(p.permission_mode!=='inherit'&&p.access_visibility==='hidden')return true;}return false;})();
       const stats=el('div','wm-stats');
       for(const [label,count] of [['Total menus',records.length],['Not hidden',records.filter(m=>!hidden(m)).length],['Hidden',records.filter(hidden).length]]){const tile=el('div','wm-stat');tile.append(el('span',null,label),el('strong',null,count));stats.append(tile);}
       const controls=el('div','wm-controls'); const search=el('input','wm-search');search.type='search';search.placeholder='Search name or folder path...';search.setAttribute('aria-label','Search workspace');
       const filter=el('select','wm-filter');filter.setAttribute('aria-label','Filter visibility');for(const [v,t] of [['all','All menus'],['visible','Not hidden'],['hidden','Hidden']]){const o=el('option',null,t);o.value=v;filter.append(o);}
       controls.append(search,filter);const count=el('div','wm-count');count.setAttribute('aria-live','polite');const list=el('div','wm-list');
       const labels={all:'All members',admin:'Administrators only',members:'Selected members',departments:'Selected departments',hidden:'Hidden'};
-      const dismiss=(restoreFocus=true)=>{document.removeEventListener('keydown',key);overlay.remove();if(restoreFocus)customMenuMoreBtn?.focus();};
+      const onAbort=()=>dismiss(false);
+      const dismiss=(restoreFocus=true)=>{signal.removeEventListener('abort',onAbort);document.removeEventListener('keydown',key);overlay.remove();if(restoreFocus)customMenuMoreBtn?.focus();};
+      signal.addEventListener('abort',onAbort,{once:true});
       function key(e){if(e.key==='Escape'){e.preventDefault();dismiss();}else if(e.key==='Tab'){const nodes=[...panel.querySelectorAll('button,input,select')].filter(n=>!n.disabled);const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}
       function render(){list.replaceChildren();const q=search.value.trim().toLowerCase();const rows=records.filter(m=>(filter.value==='all'||(filter.value==='hidden'?hidden(m):!hidden(m)))&&[m.menu_name,...path(m)].join(' / ').toLowerCase().includes(q)).sort((a,b)=>[...path(a),a.menu_name].join('/').localeCompare([...path(b),b.menu_name].join('/')));count.textContent=`${rows.length} of ${records.length} menus`;
         if(!rows.length){list.append(el('div','wm-empty','No matching workspace menus.'));return;}
-        for(const m of rows){const row=el('div','wm-row'), icon=el('span','wm-icon',m.menu_type==='folder'?'📁':'↗');icon.setAttribute('aria-hidden','true');const info=el('div','wm-info');const ancestors=path(m);info.append(el('strong',null,m.menu_name),el('small',null,ancestors.length?ancestors.join(' / '):'Workspace root'));const badges=el('div','wm-badges');badges.append(el('span','wm-tag',m.menu_scope==='company'?'Company':'Personal'));const status=m.access_visibility==='hidden'?'Hidden':hidden(m)?'Hidden by parent':m.menu_scope==='personal'?'Only me':labels[m.access_visibility]||m.access_visibility;badges.append(el('span',hidden(m)?'wm-tag wm-hidden':'wm-tag wm-access',status));const edit=el('button','wm-edit',m.access_visibility==='hidden'?'Restore / Edit':'Edit');edit.type='button';edit.onclick=()=>{dismiss(false);showCustomModal(m);};row.append(icon,info,badges,edit);list.append(row);}
+        for(const m of rows){const row=el('div','wm-row'), icon=el('span','wm-icon',m.menu_type==='folder'?'📁':'↗');icon.setAttribute('aria-hidden','true');const info=el('div','wm-info');const ancestors=path(m);info.append(el('strong',null,m.menu_name),el('small',null,ancestors.length?ancestors.join(' / '):'Workspace root'));const badges=el('div','wm-badges');badges.append(el('span','wm-tag',m.menu_scope==='company'?'Company':'Personal'));const status=m.permission_mode!=='inherit'&&m.access_visibility==='hidden'?'Hidden':hidden(m)?'Hidden by parent':m.menu_scope==='personal'?'Only me':labels[m.access_visibility]||m.access_visibility;badges.append(el('span',hidden(m)?'wm-tag wm-hidden':'wm-tag wm-access',m.permission_mode==='inherit'?(hidden(m)?'Inherits parent · Hidden':'Inherits parent'):status));const edit=el('button','wm-edit',m.permission_mode!=='inherit'&&m.access_visibility==='hidden'?'Restore / Edit':'Edit');edit.type='button';edit.onclick=()=>{dismiss(false);showCustomModal(m);};row.append(icon,info,badges,edit);list.append(row);}
       }
       search.addEventListener('input',render);filter.addEventListener('change',render);close.onclick=()=>dismiss();overlay.addEventListener('click',e=>{if(e.target===overlay)dismiss();});
       const foot=el('div','wm-foot','To restore a hidden menu, select Restore / Edit and choose its visibility. Hidden parent folders must also be restored.');
@@ -1162,6 +1328,15 @@
   ['closeCustomMenuBtn', 'cancelCustomMenuBtn'].forEach(id =>
     document.getElementById(id)?.addEventListener('click', hideCustomModal)
   );
+  customBackdrop?.addEventListener('keydown', event=>{
+    if(document.querySelector('.workspace-transfer-dialog[open]'))return;
+    if(event.key==='Escape'){event.preventDefault();hideCustomModal();return;}
+    if(event.key!=='Tab')return;
+    const nodes=[...customBackdrop.querySelectorAll('button,input,select,[tabindex]')].filter(n=>!n.disabled&&n.tabIndex>=0&&n.getClientRects().length);
+    const first=nodes[0],last=nodes[nodes.length-1];
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+  });
   customBackdrop?.addEventListener('click', event => {
     if (event.target === customBackdrop) hideCustomModal();
   });
@@ -1171,19 +1346,23 @@
   function confirmWorkspaceChange(old,payload,transfer){
     return new Promise(resolve=>{
       const dialog=document.createElement('dialog');dialog.className='workspace-transfer-dialog';
-      const heading=document.createElement('h2');heading.textContent=transfer?'Transfer Ownership':'Change Visibility';
-      const detail=document.createElement('p');detail.textContent=old.menu_name+' · '+old.menu_scope+' → '+payload.menu_scope+' · '+payload.access_visibility;
-      const warning=document.createElement('p');warning.textContent=transfer&&payload.menu_scope==='company'?'All files, notes and subfolders will become company property. Existing files are retained. Hidden subfolders remain hidden. Other members may gain access according to visibility. Transfer back to Personal is restricted.':'This change may affect access for other users and subfolders. Existing files are retained.';
+      const heading=document.createElement('h2');heading.textContent=transfer?'Transfer Ownership':'Change Folder Permissions';
+      const detail=document.createElement('p');detail.textContent=old.menu_name+' · '+old.menu_scope+' → '+payload.menu_scope+' · '+(payload.permission_mode==='inherit'?'Inherit parent permissions':payload.access_visibility);
+      const warning=document.createElement('p');warning.textContent=transfer&&payload.menu_scope==='company'?'All files, notes and subfolders will become company property. Existing files are retained. Hidden subfolders remain hidden. Other members may gain access according to visibility. Transfer back to Personal is restricted.':'This change may immediately grant or revoke access for other users and inherited subfolders. Switching to Custom uses the custom settings shown in this form. Existing files are retained.';
       const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' I understand the implications of this change.'));
       const actions=document.createElement('div');actions.className='workspace-transfer-actions';
       const cancel=document.createElement('button'),ok=document.createElement('button');cancel.textContent='Cancel';ok.textContent=transfer?'Transfer Ownership':'Confirm Change';ok.disabled=true;check.onchange=()=>{ok.disabled=!check.checked;};
       actions.append(cancel,ok);dialog.append(heading,detail,warning,label,actions);document.body.append(dialog);
-      let accepted=false;cancel.onclick=()=>dialog.close();ok.onclick=()=>{accepted=true;dialog.close();};dialog.addEventListener('close',()=>{dialog.remove();resolve(accepted);},{once:true});dialog.showModal();
+      const signal=routeLifetime.signal;
+      const abort=()=>{accepted=false;dialog.close();};
+      let accepted=false;signal.addEventListener('abort',abort,{once:true});cancel.onclick=()=>dialog.close();ok.onclick=()=>{accepted=true;dialog.close();};dialog.addEventListener('close',()=>{signal.removeEventListener('abort',abort);dialog.remove();resolve(accepted);},{once:true});dialog.showModal();
     });
   }
 
   customForm?.addEventListener('submit', async event => {
     event.preventDefault();
+    const panel=mainContent;
+    const savedMenuId=editingMenuId;
     customMessage.textContent = '';
     const formData = new FormData(customForm);
     const payload = Object.fromEntries(formData.entries());
@@ -1197,18 +1376,23 @@
     }
     payload.manage_targets=Array.from(managerBox.querySelectorAll("input:checked"),x=>x.value);
     payload.access_targets=Array.from(targetBox.querySelectorAll('input:checked'),x=>x).filter(x=>!x.disabled||x.dataset.manual==='true').map(x=>x.value);
-    if(payload.menu_scope==='company'&&payload.manage_mode==='selected'&&!payload.manage_targets.length){customMessage.textContent='Select at least one administrator.';return;}
+    if(payload.menu_scope==='company'&&payload.permission_mode!=='inherit'&&payload.manage_mode==='selected'&&!managerEntries().some(m=>Number(m.is_admin)===1&&payload.manage_targets.includes(String(m.id)))){setWorkspaceEditTab('management');customMessage.textContent='Select at least one administrator for folder configuration.';return;}
     if(isEditing){
       const old=editingRecord;
       const transfer=payload.menu_scope!==old.menu_scope;
-      const changed=transfer||payload.manage_mode!==(old.manage_mode||'all')||JSON.stringify(payload.manage_targets.map(String).sort())!==JSON.stringify(JSON.parse(old.manage_targets||'[]').map(String).sort())||payload.access_visibility!==old.access_visibility||JSON.stringify(payload.access_targets.map(String).sort())!==JSON.stringify((()=>{try{return JSON.parse(old.access_targets||'[]').map(String).sort()}catch{return []}})());
+      const sortedJson=value=>{try{return JSON.stringify(JSON.parse(value||'[]').map(String).sort());}catch{return '[]';}};
+      const changed=transfer||payload.permission_mode!==(old.permission_mode||'custom')||
+        (payload.permission_mode!=='inherit'&&(payload.manage_mode!==(old.manage_mode||'all')||
+          JSON.stringify(payload.manage_targets.map(String).sort())!==sortedJson(old.manage_targets)||
+          payload.access_visibility!==old.access_visibility||
+          JSON.stringify(payload.access_targets.map(String).sort())!==sortedJson(old.access_targets)));
       if(changed){
-        if(!await confirmWorkspaceChange(old,payload,transfer))return;
+        if(!await confirmWorkspaceChange(old,payload,transfer) || !panel.isConnected)return;
         if(transfer)payload.confirm_ownership_transfer=true;
       }
     }
     try {
-      const response = await fetch(isEditing ? `/api/sidebar/update/${editingMenuId}` : '/api/sidebar/add', {
+      const response = await fetch(isEditing ? `/api/sidebar/update/${savedMenuId}` : '/api/sidebar/add', {
         method: isEditing ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -1216,7 +1400,9 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || 'Gagal menyimpan menu.');
       await loadCustomMenus();
-      hideCustomModal();
+      if (!panel.isConnected) return;
+      const onSave=afterFolderSave;hideCustomModal();
+      if(onSave)onSave();
       if(activeWorkspaceFolderId && !customMenus.some(m=>String(m.id)===String(activeWorkspaceFolderId))){activeWorkspaceFolderId=null;mainContent.textContent='Folder is no longer visible.';}
     } catch (error) {
       customMessage.textContent = error.message;
@@ -1224,48 +1410,176 @@
   });
 
   const nav = document.getElementById('sidebarNav');
-  const companyActions = new Set(['overview','companyinfo','orgchart','joinrequests','members','departments']);
+  const companyActions = new Set(['overview','companyinfo','orgchart','joinrequests','members','departments','roles']);
   const adminActions = new Set(['joinrequests','members','departments','billing']);
   function setCentre(companyMode) {
+    const changed = document.getElementById('workspaceSystemNav').hidden !== companyMode;
     document.getElementById('workspaceSystemNav').hidden = companyMode;
     document.getElementById('companyCentreNav').hidden = !companyMode;
     setWorkspaceSectionVisibility();
     document.querySelector('.sidebar-footer-label').textContent = companyMode ? 'LUQTECH Company Centre' : 'LUQTECH Workspace';
     sidebar.setAttribute('aria-label', companyMode ? 'Company Management navigation' : 'Navigasi utama');
-    sidebar.scrollTop = 0;
+    if (changed) sidebar.scrollTop = 0;
   }
   function showCompanyOverview() {
-    const links = [ ['companyinfo','Maklumat Syarikat','Profil dan maklumat syarikat.','▦'], ['orgchart','Carta Organisasi','Struktur organisasi syarikat.','⌘'] ];
+    const links = [ ['companyinfo','Maklumat Syarikat','Profil dan maklumat syarikat.','▦'], ['orgchart','Carta Organisasi','Struktur organisasi syarikat.','⌘'], ['roles','Access Management','Roles and module permissions.','▣'] ];
     if (currentUser.is_admin) links.push(['departments','Jabatan','Urus jabatan dan identiti warna.','▱'],['members','Ahli Syarikat','Urus ahli syarikat.','♧'],['joinrequests','Permintaan Sertai','Semak permohonan menyertai syarikat.','⇩']);
-    mainContent.innerHTML = `<section class="cc-page"><header><div class="cc-eyebrow">COMPANY MANAGEMENT / GENERAL</div><h1>Company Overview</h1><p>Urus organisasi dan maklumat syarikat anda.</p></header><div class="cc-company"><span class="cc-icon" aria-hidden="true">▦</span><div><small>COMPANY WORKSPACE</small><h2>${escapeWorkspaceHtml(currentUser.company_name || 'Syarikat')}</h2><p>${currentUser.is_admin ? 'Administrator' : 'Company member'}</p></div></div><h2 class="cc-heading">Quick access</h2><div class="cc-grid">${links.map(([action,label,description,icon])=>`<button type="button" class="cc-tile" data-centre-action="${action}"><span class="cc-icon" aria-hidden="true">${icon}</span><strong>${label}</strong><span>${description}</span><span class="cc-arrow" aria-hidden="true">→</span></button>`).join('')}</div></section>`;
+    mainContent.innerHTML = `<section class="cc-page"><header><div class="cc-eyebrow">COMPANY MANAGEMENT / GENERAL</div><h1>Company Overview</h1><p>Urus organisasi dan maklumat syarikat anda.</p></header><div class="cc-company"><span class="cc-icon" aria-hidden="true">▦</span><div><small>COMPANY WORKSPACE</small><h2>${escapeWorkspaceHtml(currentUser.company_name || 'Syarikat')}</h2><p>${roleLabel(currentUser)}</p></div></div><h2 class="cc-heading">Quick access</h2><div class="cc-grid">${links.map(([action,label,description,icon])=>`<button type="button" class="cc-tile" data-centre-action="${action}"><span class="cc-icon" aria-hidden="true">${icon}</span><strong>${label}</strong><span>${description}</span><span class="cc-arrow" aria-hidden="true">→</span></button>`).join('')}</div></section>`;
     mainContent.querySelectorAll('[data-centre-action]').forEach(button => button.addEventListener('click',()=>navigate(button.dataset.centreAction)));
   }
-  function navigate(action) {
-    if (!currentUser) return;
+  const actions = {
+    access: showAccessLanding,
+    overview: showCompanyOverview,
+    roles: () => window.loadAccessManagement?.(),
+    workspacehome: () => { mainContent.innerHTML='<section class="workspace-card"><h2>Workspace</h2><p>Select an accessible folder from the sidebar.</p></section>'; },
+    procedure: () => window.loadProcedureList?.(),
+    forms: () => window.loadFormList?.(),
+    planning: () => window.loadPlanningCalendar?.(),
+    orgchart: () => window.loadOrgChart?.(),
+    joinrequests: () => window.loadJoinRequestsPanel?.(),
+    members: () => window.loadCompanyMembers?.(),
+    departments: () => window.loadDepartmentPanel?.(),
+    searchcompany: () => window.loadSearchCompanyModule?.(),
+    companyinfo: () => window.loadSyarikatInfo?.(),
+    profile: () => window.openProfile?.(),
+    billing: () => window.loadStripeBilling?.()
+  };
+
+  function defaultAction() {
+    return setupMode()
+      ? (currentUser.company_id ? (canManageBilling() ? 'billing' : 'access') : 'searchcompany')
+      : (['planning','procedure','forms'].find(key=>moduleLevel(key)!=='none') || (currentUser.company_id?'workspacehome':'searchcompany'));
+  }
+
+  function authorizedAction(action) {
     if (action === 'companycentre') action = 'overview';
-    if (action === 'backworkspace') action = 'planning';
-    if (setupMode() && ['procedure','forms','planning'].includes(action)) {
-      action=currentUser.company_id?(canManageBilling()?'billing':'access'):'searchcompany';
+    if (action === 'backworkspace') action = defaultAction();
+    if (!Object.hasOwn(actions, action)) return defaultAction();
+    if (['procedure','forms','planning'].includes(action) && (setupMode()||moduleLevel(action)==='none')) return defaultAction();
+    if (companyActions.has(action) && !currentUser.company_id) return defaultAction();
+    if (adminActions.has(action) && !currentUser.is_admin) return defaultAction();
+    if (action === 'billing' && !canManageBilling()) return defaultAction();
+    return action;
+  }
+
+  function dashboardUrl(action, folderId) {
+    const url = new URL('/dashboard.html', location.origin);
+    url.searchParams.set('page', action);
+    if (action === 'workspace') url.searchParams.set('folder', String(folderId));
+    return url;
+  }
+
+  // Same-document routes keep the header, sidebar and session monitor alive.
+  // Each route owns a fresh panel and lifetime; old asynchronous UI work is isolated.
+  function goTo(url, replace = false) {
+    if (url.href !== location.href) {
+      if (replace) history.replaceState(null, '', url.href);
+      else history.pushState(null, '', url.href);
     }
-    if (companyActions.has(action) && !currentUser.company_id) return;
-    if (adminActions.has(action) && !currentUser.is_admin) return;
-    if (action === 'billing' && !canManageBilling()) return;
-    const actions = {
-      access: showAccessLanding,
-      overview: showCompanyOverview,
-      procedure: () => window.loadProcedureList?.(),
-      forms: () => window.loadFormList?.(),
-      planning: () => window.loadPlanningCalendar?.(),
-      orgchart: () => window.loadOrgChart?.(),
-      joinrequests: () => window.loadJoinRequestsPanel?.(),
-      members: () => window.loadCompanyMembers?.(),
-      departments: () => window.loadDepartmentPanel?.(),
-      searchcompany: () => window.loadSearchCompanyModule?.(),
-      companyinfo: () => window.loadSyarikatInfo?.(),
-      profile: () => window.openProfile?.(),
-      billing: () => window.loadStripeBilling?.()
-    };
-    if (!actions[action]) return;
+    renderRoute();
+  }
+
+  function resolveRoute() {
+    const query = new URLSearchParams(location.search);
+    const isBillingReturn = query.has('checkout') || query.get('page') === 'billing';
+    const folderId = Number(query.get('folder'));
+    const isWorkspace = !isBillingReturn && query.get('page') === 'workspace' && visibleFolder(folderId);
+    const action = isWorkspace ? 'workspace' :
+      authorizedAction(isBillingReturn && canManageBilling() ? 'billing' : query.get('page') || defaultAction());
+    const url = dashboardUrl(action, folderId);
+    if (isBillingReturn && action === 'billing') {
+      for (const [key, value] of query) {
+        if (key !== 'page' && key !== 'folder') url.searchParams.append(key, value);
+      }
+    }
+    if (url.href !== location.href) history.replaceState(history.state, '', url.href);
+    if (isWorkspace) {
+      setCentre(false);
+      nav.querySelectorAll('.sidebar-link').forEach(button => {
+        button.classList.remove('active'); button.removeAttribute('aria-current');
+      });
+      setWorkspaceActive(folderId);
+      loadWorkspaceFolder(folderId);
+    } else renderAction(action);
+  }
+
+  async function renderRoute(initial = false) {
+    const oldPanel = mainContent;
+    mainContent = oldPanel.cloneNode(false);
+    oldPanel.replaceWith(mainContent);
+    routeLifetime.abort();
+    hideCustomModal();
+    closeCustomMenuDropdown();
+    routeLifetime = new AbortController();
+    const panel = mainContent;
+    const signal = routeLifetime.signal;
+    activeWorkspaceFolderId = null;
+    if (initial) { resolveRoute(); return; }
+    panel.innerHTML = '<div class="workspace-loading">Memuatkan...</div>';
+    try {
+      // Start policy verification in parallel to avoid an extra network round trip.
+      const pendingAccess = fetch('/api/access/status', {cache:'no-store', signal}).catch(()=>null);
+      const response = await fetch('/api/check-user', {cache:'no-store', signal});
+      if (!panel.isConnected) return;
+      if (response.status === 401) {
+        const query = new URLSearchParams(location.search);
+        const portal = new URLSearchParams({session:'expired'});
+        if(query.has('checkout') || query.get('page')==='billing')portal.set('returnTo',location.pathname+location.search);
+        location.replace('/?'+portal); return;
+      }
+      if (!response.ok) throw Error('Tidak dapat menyemak sesi.');
+      const data = await response.json();
+      if (!panel.isConnected) return;
+      if (!data.user?.id) { location.replace('/'); return; }
+      // Membership/role/session changes require a new trusted dashboard shell.
+      if (['id','company_id','is_admin','is_primary','can_manage_billing'].some(key => data.user[key] !== currentUser[key]) ||
+          data.session?.sessionMarker !== sessionMarker) { location.reload(); return; }
+      // Keep sidebar identity current without recreating it.
+      if(data.user.department_name !== currentUser.department_name) {
+        const department=document.getElementById('user-department');
+        if(department)department.textContent='Jabatan: '+(data.user.department_name||'Tiada');
+      }
+      if(data.user.company_name !== currentUser.company_name) {
+        const company=document.getElementById('user-company');
+        if(company && data.user.company_id){company.textContent=data.user.company_name||'Syarikat';company.title=company.textContent;}
+      }
+      currentUser=data.user;
+      syncModuleVisibility();
+      await window.refreshSubscriptionAccess(() => panel.isConnected, pendingAccess);
+      if (!panel.isConnected) return;
+      if (!setupMode()) {
+        try { await loadCustomMenus(() => panel.isConnected, true); } catch(error) { console.warn(error); }
+      }
+      if (panel.isConnected) resolveRoute();
+    } catch (error) {
+      if (!panel.isConnected) return;
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.textContent = 'Cuba Lagi';
+      retry.onclick = () => renderRoute();
+      panel.textContent = 'Tidak dapat memuatkan halaman. ';
+      panel.append(retry);
+    }
+  }
+  window.addEventListener('popstate', () => { if (navigationReady) renderRoute(); });
+
+  function navigate(action, replace = false) {
+    if (!navigationReady) return;
+    goTo(dashboardUrl(authorizedAction(action)), replace);
+  }
+
+  function visibleFolder(id) {
+    return Number.isSafeInteger(id) && id > 0 && !setupMode() &&
+      customMenus.some(menu => Number(menu.id) === id && menu.menu_type === 'folder');
+  }
+
+  function openWorkspaceRoute(folderId, replace = false) {
+    if (!navigationReady) return;
+    const id = Number(folderId);
+    if (!visibleFolder(id)) return;
+    goTo(dashboardUrl('workspace', id), replace);
+  }
+
+  function renderAction(action) {
     setCentre(companyActions.has(action));
     activeWorkspaceFolderId = null;
     setWorkspaceActive(null);
@@ -1301,14 +1615,22 @@
   }
 
   window.addEventListener('DOMContentLoaded', () => {
-    fetch('/api/check-user')
+    fetch('/api/check-user', { cache: 'no-store' })
       .then(res => {
-        if (!res.ok) throw new Error('Sesi tamat');
+        if (res.status === 401) {
+          window.location.replace('/');
+          return null;
+        }
+        if (!res.ok) throw new Error('Tidak dapat menyemak sesi');
         return res.json();
       })
       .then(async data => {
-        const user = data.user || {};
+        if (!data) return;
+        if (!data.user?.id) throw new Error('Maklumat sesi tidak sah');
+        const user = data.user;
         currentUser = user;
+        sessionMarker = data.session?.sessionMarker;
+        window.luqSessionMonitor.start(data.session);
         if (user.is_admin && user.company_id) { const companyOption = document.createElement('option'); companyOption.value='company'; companyOption.textContent='Company – Milik syarikat'; customScope?.appendChild(companyOption); }
         const name = user.fullname || 'Pengguna';
         const nameEl = document.getElementById('user-name');
@@ -1318,7 +1640,7 @@
         const department = document.getElementById('user-department');
 
         if (nameEl) nameEl.textContent = name;
-        if (roleEl) roleEl.textContent = user.is_admin ? 'Administrator' : 'Pengguna';
+        if (roleEl) roleEl.textContent = roleLabel(user);
         if (avatar) {
           const initial = name.trim().charAt(0).toUpperCase() || 'U';
           avatar.textContent = initial;
@@ -1330,6 +1652,7 @@
           }
         }
         window.isAdmin = user.is_admin;
+        window.isPrimaryAdmin = user.is_primary === true;
         window.canManageBilling = canManageBilling();
         window.companyId = user.company_id;
 
@@ -1344,6 +1667,7 @@
           addNavItem('companyNavItems', 'Overview', '⌂', 'overview');
           addNavItem('companyNavItems', 'Maklumat Syarikat', '▦', 'companyinfo');
           addNavItem('companyNavItems', 'Carta Organisasi', '⌘', 'orgchart');
+          addNavItem('companyNavItems', 'Access Management', '▣', 'roles');
           if (user.is_admin) {
             const label = document.createElement('div');
             label.className = 'nav-group-label';
@@ -1361,17 +1685,23 @@
 
         // Query the server policy; UI is informational, backend checks every request.
         await window.refreshSubscriptionAccess();
+        syncModuleVisibility();
         if (!setupMode()) try { await loadCustomMenus(); } catch (error) { console.warn(error); }
 
-        // Keep the existing default landing behaviour.
-        const billingReturn = new URLSearchParams(location.search);
-        const isBillingReturn = billingReturn.has('checkout') || billingReturn.get('page') === 'billing';
-        navigate(isBillingReturn && canManageBilling() ? 'billing' :
-          setupMode() ? (user.company_id ? (canManageBilling() ? 'billing' : 'access') : 'searchcompany') : 'planning');
+        navigationReady = true;
+        renderRoute(true);
       })
-      .catch(() => {
-        console.warn('Sesi tamat, redirect ke login.');
-        window.location.href = '/';
+      .catch(error => {
+        // Don't bounce between login and dashboard when a temporary server error
+        // occurs while the signed-in account is still valid.
+        console.warn('Dashboard initialization failed:', error);
+        const message = document.createElement('p');
+        message.textContent = 'Tidak dapat memuatkan dashboard. Sila cuba lagi.';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = 'Cuba Lagi';
+        retry.addEventListener('click', () => location.reload());
+        mainContent.replaceChildren(message, retry);
       });
   });
 })();
@@ -1381,6 +1711,12 @@ function toggleDropdown() {
   if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
 }
 
-function logout() {
-  fetch('/api/logout', { method: 'POST' }).finally(() => { window.location.href = '/'; });
+async function logout() {
+  try {
+    const response = await fetch('/api/logout', { method: 'POST' });
+    if (!response.ok) throw Error('Logout failed');
+    window.location.replace('/');
+  } catch {
+    window.alert('Tidak dapat log keluar. Sila cuba lagi.');
+  }
 }

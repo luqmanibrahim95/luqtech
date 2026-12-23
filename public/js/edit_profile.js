@@ -43,6 +43,7 @@
         profileResponse.json(),
         identityResponse.json()
       ]);
+      if (!panel.isConnected) return;
       if (!profileResponse.ok || !profileResult.success) {
         throw new Error(profileResult.message || 'Tidak dapat memuatkan profil.');
       }
@@ -55,6 +56,7 @@
         fullname: profile.fullname || identity.fullname || '',
         email: profile.email || identity.email || '',
         is_admin: profile.is_admin ?? identity.is_admin ?? false,
+        is_primary: identity.is_primary === true,
         company_id: profile.company_id ?? identity.company_id ?? null,
         company_name: profile.company_name || identity.company_name || '',
         department_name: profile.department_name || identity.department_name || '',
@@ -65,6 +67,7 @@
       renderProfile(panel, mergedProfile);
       if (mergedProfile.company_id) window.luqCustomFields?.mountProfile(panel.querySelector('.cf-profile'));
     } catch (error) {
+      if (!panel.isConnected) return;
       panel.innerHTML = `<div class="profile-error"><strong>Profile unavailable</strong><p>${escapeHtml(error.message)}</p><button type="button" class="profile-btn profile-btn-secondary" onclick="location.reload()">Refresh</button></div>`;
     }
   };
@@ -103,7 +106,7 @@
             </div>
             <div class="profile-hero-copy">
               <h2>${escapeHtml(name)}</h2>
-              <p>${escapeHtml(orgPosition)}${profile.is_admin ? ' · Administrator' : ''}</p>
+              <p>${escapeHtml(orgPosition)}${profile.is_primary ? ' · Primary Administrator' : profile.is_admin ? ' · Administrator' : ''}</p>
               <div class="profile-hero-meta"><span>${escapeHtml(companyName)}</span><span>${escapeHtml(department)}</span></div>
             </div>
           </div>
@@ -145,7 +148,7 @@
               <div><span>Company</span><strong>${escapeHtml(companyName)}</strong></div>
               <div><span>Department</span><strong>${escapeHtml(department)}</strong></div>
               <div><span>Organisation Position</span><strong>${escapeHtml(orgPosition)}</strong></div>
-              <div><span>Account Role</span><strong>${profile.is_admin ? 'Company Administrator' : 'Company Member'}</strong></div>
+              <div><span>Account Role</span><strong>${profile.is_primary ? 'Primary Administrator' : profile.is_admin ? 'Administrator' : 'User'}</strong></div>
             </div>
             <div class="cf-profile"></div>
             <p class="profile-note">Department, organisation position dan role dipaparkan daripada rekod syarikat. Perubahan struktur organisasi perlu dibuat melalui modul Management.</p>
@@ -267,11 +270,11 @@
           throw new Error(result.message || `Upload gambar gagal (HTTP ${response.status}).`);
         }
         const nextUrl = `${result.profile_picture}?v=${Date.now()}`;
-        const img = document.querySelector('#profileAvatarWrap .profile-avatar-image, #profileAvatarWrap .profile-avatar-fallback');
+        const img = panel.querySelector('#profileAvatarWrap .profile-avatar-image, #profileAvatarWrap .profile-avatar-fallback');
         const newMarkup = avatarMarkup(`${profile.first_name || ''} ${profile.last_name || ''}`, nextUrl, 'profile-avatar-large');
-        img.outerHTML = newMarkup;
+        if (img) img.outerHTML = newMarkup;
         const name = `${profile.first_name || ''} ${profile.last_name || ''}`.trim();
-        bindAvatarFallback(document.querySelector("#profileAvatarWrap img"), name, "profile-avatar-large");
+        bindAvatarFallback(panel.querySelector("#profileAvatarWrap img"), name, "profile-avatar-large");
         updateSidebarAvatar(name, nextUrl);
         profile.profile_picture = result.profile_picture;
        } catch (error) {

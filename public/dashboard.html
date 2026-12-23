@@ -15,10 +15,12 @@
   <link rel="stylesheet" href="css/org_chart.css?v=2">
   <link rel="stylesheet" href="css/department.css?v=2">
   <link rel="stylesheet" href="css/company_centre.css?v=1">
-  <link rel="stylesheet" href="css/workspace_targets.css?v=51">
+  <link rel="stylesheet" href="css/workspace_targets.css?v=52">
   <link rel="stylesheet" href="css/stripe_billing.css?v=1">
   <link rel="stylesheet" href="css/subscription_access.css?v=1">
+  <link rel="stylesheet" href="/css/session.css?v=1">
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
+  <link rel="stylesheet" href="css/access_management.css?v=2">
 </head>
 <body>
   <header class="header">
@@ -103,44 +105,78 @@
   <div class="custom-menu-backdrop" id="customMenuBackdrop" hidden>
     <section class="custom-menu-modal" role="dialog" aria-modal="true" aria-labelledby="customMenuTitle">
       <div class="custom-menu-modal-head">
-        <div><h2 id="customMenuTitle">Add Custom Menu</h2><p>Cipta pautan atau folder dalam sidebar LUQTECH.</p></div>
+        <div><h2 id="customMenuTitle">Add Custom Menu</h2><p id="customMenuSubtitle">Create a folder or link in your workspace.</p></div>
         <button type="button" class="custom-menu-close" id="closeCustomMenuBtn" aria-label="Tutup">×</button>
       </div>
       <form id="customMenuForm">
-        <div class="workspace-edit-body">
-        <label>Nama menu<input name="menu_name" maxlength="100" required placeholder="Contoh: Engineering" /></label>
-        <div class="custom-menu-form-grid">
-          <label>Jenis menu<select name="menu_type" id="customMenuType"><option value="folder">Folder</option><option value="link">Link</option></select></label>
-          <label>Ikon<select name="menu_icon"><option value="folder">📁 Folder</option><option value="briefcase">💼 Briefcase</option><option value="file-text">📄 Dokumen</option><option value="wrench">🔧 Engineering</option><option value="globe">🌐 Website</option><option value="book">📚 Buku</option><option value="layers">▤ Projek</option></select></label>
+        <div class="workspace-edit-tabs" role="tablist" aria-label="Menu settings">
+          <button type="button" id="workspaceEditGeneralTab" role="tab" data-workspace-edit-tab="general" aria-controls="workspaceEditGeneral" aria-selected="true">General</button>
+          <button type="button" id="workspaceEditVisibilityTab" role="tab" data-workspace-edit-tab="visibility" aria-controls="workspaceEditVisibility" aria-selected="false" tabindex="-1">Visibility</button>
+          <button type="button" id="workspaceEditManagementTab" role="tab" data-workspace-edit-tab="management" aria-controls="workspaceEditManagement" aria-selected="false" tabindex="-1">Management</button>
         </div>
-        <label>Jenis pemilikan<select name="menu_scope" id="customMenuScope"><option value="personal">Personal – Saya sahaja</option></select></label>
-        <label>Visibility<select name="access_visibility" id="workspaceVisibility"><option value="all">Visible to owner / all company members</option><option value="admin">Administrators only</option><option value="members">Selected members</option><option value="departments">Selected departments</option><option value="hidden">Hidden</option></select></label><div id="workspaceTargets" hidden></div><div id="workspaceManagersWrap"><label>Who can manage this folder?<select name="manage_mode" id="workspaceManageMode"><option value="all">All administrators</option><option value="selected">Selected administrators</option></select></label><div id="workspaceManagers" hidden></div></div><label id="customMenuParentWrap">Letak di dalam folder (optional)<select name="parent_id" id="customMenuParent"><option value="">Sidebar utama</option></select></label>
-        <label id="customMenuUrlWrap" hidden>URL / pautan destinasi<input name="target_url" type="url" placeholder="https://example.com" /></label>
-        <p class="custom-menu-hint" id="customMenuHint">Folder boleh mengandungi submenu. Kandungan Workspace akan dibina dalam fasa seterusnya.</p>
+        <div class="workspace-edit-body">
+          <section id="workspaceEditGeneral" class="workspace-edit-panel" role="tabpanel" aria-labelledby="workspaceEditGeneralTab" data-workspace-edit-panel="general">
+            <label>Nama menu<input name="menu_name" maxlength="100" required placeholder="Contoh: Engineering" /></label>
+            <div class="custom-menu-form-grid">
+              <label>Jenis menu<select name="menu_type" id="customMenuType"><option value="folder">Folder</option><option value="link">Link</option></select></label>
+              <label>Ikon<select name="menu_icon"><option value="folder">📁 Folder</option><option value="briefcase">💼 Briefcase</option><option value="file-text">📄 Dokumen</option><option value="wrench">🔧 Engineering</option><option value="globe">🌐 Website</option><option value="book">📚 Buku</option><option value="layers">▤ Projek</option></select></label>
+            </div>
+            <label>Jenis pemilikan<select name="menu_scope" id="customMenuScope"><option value="personal">Personal – Saya sahaja</option></select></label>
+            <label id="customMenuParentWrap">Letak di dalam folder (optional)<select name="parent_id" id="customMenuParent"><option value="">Sidebar utama</option></select></label>
+            <label id="customMenuUrlWrap" hidden>URL / pautan destinasi<input name="target_url" type="url" placeholder="https://example.com" /></label>
+          </section>
+          <section id="workspaceEditVisibility" class="workspace-edit-panel" role="tabpanel" aria-labelledby="workspaceEditVisibilityTab" data-workspace-edit-panel="visibility" hidden>
+            <label id="workspaceInheritanceWrap" hidden>Folder permission mode<select name="permission_mode" id="workspacePermissionMode"><option value="custom">Custom permissions</option><option value="inherit">Inherit parent permissions</option></select></label>
+            <div id="workspaceInheritanceHint" class="workspace-edit-notice" hidden>
+              <strong>Inherited permissions</strong>
+              <p>Visibility and managers follow the current parent folder. Parent changes apply here automatically; custom descendants retain their own settings.</p>
+            </div>
+            <div id="workspaceCustomPolicy" class="workspace-policy-fields">
+              <label>Visibility<select name="access_visibility" id="workspaceVisibility"><option value="all">Visible to owner / all company members</option><option value="admin">Administrators only</option><option value="members">Selected members</option><option value="departments">Selected departments</option><option value="hidden">Hidden</option></select></label>
+              <div id="workspaceTargets" hidden></div>
+            </div>
+          </section>
+          <section id="workspaceEditManagement" class="workspace-edit-panel" role="tabpanel" aria-labelledby="workspaceEditManagementTab" data-workspace-edit-panel="management" hidden>
+            <div id="workspaceManagementInherited" class="workspace-edit-notice" hidden>
+              <strong>Inherited management permissions</strong>
+              <p>Managers follow the parent folder. To set different managers, choose Custom permissions in Visibility.</p>
+              <button type="button" id="workspaceEditGoVisibility" class="workspace-edit-text-button">Go to Visibility →</button>
+            </div>
+            <div id="workspaceManagementPersonal" class="workspace-edit-notice" hidden><strong>Personal workspace</strong><p>Only the owner can manage this menu.</p></div>
+            <div id="workspaceManagementPolicy" class="workspace-policy-fields">
+              <div id="workspaceManagersWrap" class="workspace-policy-fields">
+                <label>Who can manage this folder?<select name="manage_mode" id="workspaceManageMode"><option value="all">All administrators</option><option value="selected">Selected administrators &amp; users</option></select></label>
+                <p class="custom-menu-hint">At least one authorised administrator is required for folder settings. Selected users can manage content without becoming company administrators.</p>
+                <div id="workspaceManagers" hidden></div>
+              </div>
+            </div>
+          </section>
         </div>
         <div class="workspace-edit-footer">
-        <div class="custom-menu-form-actions"><button type="button" class="custom-menu-cancel" id="cancelCustomMenuBtn">Batal</button><button type="submit" class="custom-menu-save">Simpan Menu</button></div>
-        <div class="custom-menu-message" id="customMenuMessage" role="status"></div>
+          <div class="custom-menu-form-actions"><button type="button" class="custom-menu-cancel" id="cancelCustomMenuBtn">Batal</button><button type="submit" class="custom-menu-save">Simpan Menu</button></div>
+          <div class="custom-menu-message" id="customMenuMessage" role="status"></div>
         </div>
       </form>
     </section>
   </div>
 
   <!-- ✅ Script Section Dipindah ke Bawah -->
-  <script src="js/dashboard.js?v=billing-admin-33"></script>
+  <script src="js/session_monitor.js?v=1"></script>
+  <script src="js/dashboard.js?v=workspace-3"></script>
+  <script src="js/access_management.js?v=2"></script>
   <script src="js/stripe_billing.js?v=billing-mode-42b"></script>
   <script src="js/search_company.js"></script>
   <script src="js/register_company.js"></script>
   <script src="js/join_company.js"></script>
-  <script src="js/company_info.js"></script>
+  <script src="js/company_info.js?v=roles-1"></script>
   <script src="js/join_request.js"></script>
   <script src="js/join_request_admin.js"></script>
   <script src="js/company_custom_fields.js?v=1"></script>
-  <script src="js/company_members.js?v=2"></script>
-  <script src="js/planning.js"></script>
-  <script src="js/procedure.js"></script>
-  <script src="js/forms.js"></script>
-  <script src="js/edit_profile.js?v=2"></script>
+  <script src="js/company_members.js?v=roles-1"></script>
+  <script src="js/planning.js?v=roles-1"></script>
+  <script src="js/procedure.js?v=roles-1"></script>
+  <script src="js/forms.js?v=roles-1"></script>
+  <script src="js/edit_profile.js?v=roles-1"></script>
   <script src="js/org_chart.js"></script>
   <script src="js/department.js?v=3"></script>
 
@@ -148,11 +184,6 @@
     function toggleDropdown() {
       const menu = document.getElementById("dropdownMenu");
       menu.style.display = (menu.style.display === "block") ? "none" : "block";
-    }
-
-    function logout() {
-    fetch('/api/logout', { method: 'POST' })
-        .then(() => location.href = '/');
     }
 
   </script>

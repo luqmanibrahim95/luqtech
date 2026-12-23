@@ -34,6 +34,7 @@
 
     try {
       const data = await requestJson('/api/company-info');
+      if (!main.isConnected) return;
       if (!data.success || !data.company) {
         throw new Error(data.message || 'Maklumat syarikat tidak dapat diperoleh.');
       }
@@ -65,7 +66,7 @@
               <p>Profil rasmi dan maklumat hubungan organisasi anda.</p>
             </div>
             <span class="company-info-access ${isAdmin ? 'is-admin' : 'is-member'}">
-              <span></span>${isAdmin ? 'Company Administrator' : 'Company Member'}
+              <span></span>${window.isPrimaryAdmin ? 'Primary Administrator' : isAdmin ? 'Administrator' : 'User'}
             </span>
           </header>
 
@@ -156,7 +157,7 @@
             });
             status.textContent = result.message || 'Maklumat syarikat berjaya dikemaskini.';
             status.classList.add('is-success');
-            await window.loadSyarikatInfo();
+            if (main.isConnected) await window.loadSyarikatInfo();
           } catch (error) {
             status.textContent = error.message || 'Gagal menyimpan maklumat syarikat.';
             status.classList.add('is-error');
@@ -180,7 +181,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(payload)
             });
-            await window.loadSyarikatInfo();
+            if (main.isConnected) await window.loadSyarikatInfo();
           } catch (error) {
             status.textContent = error.message || 'Gagal menambah maklumat.';
             status.classList.add('is-error');
@@ -208,7 +209,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ id, value: newValue })
               });
-              await window.loadSyarikatInfo();
+              if (main.isConnected) await window.loadSyarikatInfo();
             } catch (error) {
               alert(error.message || 'Gagal mengemaskini info.');
             }
@@ -219,7 +220,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ id })
               });
-              await window.loadSyarikatInfo();
+              if (main.isConnected) await window.loadSyarikatInfo();
             } catch (error) {
               alert(error.message || 'Gagal memadam info.');
             }
@@ -242,6 +243,7 @@
         }
       });
     } catch (error) {
+      if (!main.isConnected) return;
       console.error('Gagal memuatkan maklumat syarikat:', error);
       main.innerHTML = `
         <section class="company-info-page">

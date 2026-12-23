@@ -1,11 +1,11 @@
 'use strict';
 const {createAccessService}=require('../utils/subscription_access');
 const publicAuth=new Set(['POST /login','POST /signup','POST /logout','POST /resend-verification','POST /verify-email','POST /forgot-password','POST /reset-password']);
-const personal=new Set(['GET /check-user','GET /profile','POST /update-profile','POST /profile/avatar','POST /profile/change-password','GET /access/status','POST /leave-company']);
+const personal=new Set(['GET /check-user','GET /profile','POST /update-profile','POST /profile/avatar','POST /profile/change-password','GET /access/status','POST /leave-company','GET /company-roles','POST /company-roles/transfer/accept','POST /company-roles/transfer/cancel']);
 const billing=new Set(['GET /billing/admins','POST /billing/admins','GET /billing/status','POST /billing/refresh','POST /billing/confirm','POST /create-checkout-session','POST /billing/portal']);
 const onboarding=new Set(['GET /search-company','POST /register-company','POST /join-request']);
 const setupReads=new Set(['GET /company-info','GET /company-members','GET /join-requests','GET /org-chart/get','GET /org-chart/company-members','GET /departments','GET /users/directory']);
-const setupWrites=new Set(['POST /update-company','POST /add-company-info','POST /update-company-info','POST /delete-company-info','POST /approve-request','POST /remove-member','POST /demote-admin','POST /promote-admin','POST /org-chart/save-org-info','POST /org-chart/delete','POST /departments']);
+const setupWrites=new Set(['POST /update-company','POST /add-company-info','POST /update-company-info','POST /delete-company-info','POST /approve-request','POST /remove-member','POST /demote-admin','POST /promote-admin','POST /org-chart/save-org-info','POST /org-chart/delete','POST /departments','PUT /company-roles/permissions','POST /company-roles/transfer']);
 const setupWritePatterns=[/^PUT \/departments\/\d+$/,/^DELETE \/departments\/\d+$/];
 const readPaths=[
   /^\/planning-(tasks|dependencies|columns|task-values)$/,

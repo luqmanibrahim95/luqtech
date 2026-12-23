@@ -9,8 +9,8 @@ function requireCompanyAdmin(req, res) {
     res.status(401).json({ success: false, message: 'User not in a company.' });
     return null;
   }
-  if (!user.is_admin) {
-    res.status(403).json({ success: false, message: 'Only company admins can manage projects.' });
+  if (req.moduleAccess!=='manage' && (req.moduleAccess!=null || Number(user.is_admin)!==1)) {
+    res.status(403).json({ success: false, message: 'Manage permission required for projects.' });
     return null;
   }
   return user;

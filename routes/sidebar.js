@@ -3,6 +3,13 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../db/db');
 const access = require('./workspace_access');
+const roles = require('../utils/company_roles');
+const {lockCompany}=require('../utils/billing_admins');
+async function lockCurrentAdmin(c,user){
+  await lockCompany(c,user.company_id);
+  const [[actor]]=await c.query("SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? AND company_id=? FOR UPDATE",[user.id,user.company_id]);
+  if(!roles.eligible(actor)||!roles.admin(actor))throw roles.error(403,'Current administrator permission required.');
+}
 
 // =====================================
 // Helper: Dapatkan pengguna daripada DB
@@ -54,7 +61,7 @@ router.get('/', async (req, res) => {
         const all = await access.menus(pool,user);
         const ctx = await access.context(pool,user);
         const map = new Map(all.map(m=>[String(m.id),m]));
-        res.json({success:true,menus:all.filter(m=>access.treeVisible(ctx,m,map)).map(m=>({...m,can_manage:access.treeManage(user,m,map)}))});
+        res.json({success:true,menus:all.filter(m=>access.treeVisible(ctx,m,map)).map(m=>({...m,can_manage:access.treeManage(user,m,map),can_manage_content:access.treeContentManage(ctx,m,map)}))});
 
     } catch (err) {
 
@@ -69,7 +76,30 @@ router.get('/', async (req, res) => {
 
 });
 
-router.get('/manage', async(req,res)=>{try{const u=await getCurrentUser(req);if(!u)return res.sendStatus(401);const all=await access.menus(pool,u);let members=[],departments=[];if(isAdmin(u)&&u.company_id){[members]=await pool.query('SELECT id,first_name,last_name,is_admin FROM users WHERE company_id=? AND status=\'active\'',[u.company_id]);[departments]=await pool.query('SELECT * FROM departments WHERE company_id=?',[u.company_id]);}res.json({menus:all.filter(m=>access.treeManage(u,m,new Map(all.map(x=>[String(x.id),x])))),members,departments});}catch(e){res.status(500).json({message:'Unable to load workspace settings'});}});
+router.get('/manage', async(req,res)=>{try{const u=await getCurrentUser(req);if(!u)return res.sendStatus(401);const all=await access.menus(pool,u);let members=[],departments=[];if(isAdmin(u)&&u.company_id){[members]=await pool.query('SELECT id,first_name,last_name,is_admin FROM users WHERE company_id=? AND status=\'active\' AND email_verified=1',[u.company_id]);[departments]=await pool.query('SELECT * FROM departments WHERE company_id=?',[u.company_id]);}const map=new Map(all.map(x=>[String(x.id),x]));res.json({menus:all.filter(m=>access.treeManage(u,m,map)),members,departments});}catch(e){res.status(500).json({message:'Unable to load workspace settings'});}});
+
+// Effective access report for a single company folder; not a new permission store.
+router.get('/permissions/:id', async(req,res)=>{
+  try{
+    const u=await getCurrentUser(req);
+    if(!u)return res.sendStatus(401);
+    const all=await access.menus(pool,u),map=new Map(all.map(m=>[String(m.id),m]));
+    const folder=map.get(String(req.params.id));
+    if(!folder||folder.menu_scope!=='company'||!access.treeManage(u,folder,map))
+      return res.status(403).json({message:'Folder settings access required.'});
+    const [members]=await pool.query("SELECT id,company_id,first_name,last_name,is_admin FROM users WHERE company_id=? AND status='active' AND email_verified=1 ORDER BY first_name,last_name",[u.company_id]);
+    const [departments]=await pool.query('SELECT user_id,department_id FROM org_chart WHERE company_id=?',[u.company_id]);
+    const byUser=new Map();
+    for(const d of departments){const k=String(d.user_id);if(!byUser.has(k))byUser.set(k,[]);byUser.get(k).push(String(d.department_id));}
+    const effective=access.effectiveMenu(folder,map);
+    res.json({success:true,folder_id:folder.id,permission_mode:folder.permission_mode||'custom',visibility:effective?.access_visibility,
+      members:members.map(m=>{const ctx={...m,departments:byUser.get(String(m.id))||[]};
+        return {id:m.id,name:[m.first_name,m.last_name].filter(Boolean).join(' '),is_admin:isAdmin(m),
+          level:access.treeContentManage(ctx,folder,map)?'manage':access.treeVisible(ctx,folder,map)?'view':'none',
+          can_configure:access.treeManage(m,folder,map)};
+      })});
+  }catch(e){console.error('Folder permission report:',e);res.status(500).json({message:'Unable to load folder permissions.'});}
+});
 
 // =====================================
 // POST: Tambah Menu
@@ -164,9 +194,17 @@ router.post('/add', async (req, res) => {
             });
         }
 
-        let cfg,mg;try{cfg=await access.config(pool,user,menu_scope,req.body);mg=await access.management(pool,user,menu_scope,req.body);}catch(e){return res.status(400).json({message:e.message});}
-        try{await access.validateManagers(pool,user,{id:'new',parent_id:parentId,menu_scope,company_id:user.company_id,manage_mode:mg[0],manage_targets:mg[1]});}catch(e){return res.status(400).json({message:e.message});}
-        const [orderRows] = await pool.query(
+        const c=await pool.getConnection();
+        try{
+        await c.beginTransaction();
+        if(menu_scope==='company')await lockCurrentAdmin(c,user);
+        if(parentId!=null&&!await access.manageable(c,user,parentId))throw roles.error(403,'Parent folder access changed.');
+        let cfg,mg,permissionMode;try{
+        permissionMode=access.permissionMode(menu_scope,parentId,req.body);
+        cfg=await access.config(c,user,menu_scope,permissionMode==='inherit'?{}:req.body);
+        mg=await access.management(c,user,menu_scope,permissionMode==='inherit'?{}:req.body);
+        await access.validateManagers(c,user,{id:'new',parent_id:parentId,menu_scope,company_id:user.company_id,permission_mode:permissionMode,menu_type:finalType,is_active:1,manage_mode:mg[0],manage_targets:mg[1]});}catch(e){throw roles.error(400,e.message);}
+        const [orderRows] = await c.query(
             `SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order
              FROM sidebar_menus
              WHERE menu_scope = ?
@@ -182,7 +220,7 @@ router.post('/add', async (req, res) => {
             ]
         );
 
-        await pool.query(
+        const [insert]=await c.query(
             `INSERT INTO sidebar_menus
             (
                 company_id,
@@ -193,9 +231,9 @@ router.post('/add', async (req, res) => {
                 menu_icon,
                 menu_type,
                 target_url,
-                sort_order, access_visibility, access_targets, manage_mode, manage_targets
+                sort_order, access_visibility, access_targets, manage_mode, manage_targets, permission_mode
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 menu_scope === 'company' ? user.company_id : null,
                 menu_scope === 'personal' ? user.id : null,
@@ -205,9 +243,13 @@ router.post('/add', async (req, res) => {
                 menu_icon || 'folder',
                 finalType,
                 finalUrl,
-                orderRows[0].next_order, ...cfg, ...mg
+                orderRows[0].next_order, ...cfg, ...mg, permissionMode
             ]
         );
+
+        if(menu_scope==='company')await roles.audit(c,user.company_id,user.id,null,'workspace_permissions_created',{folder_id:insert.insertId,permission_mode:permissionMode,visibility:cfg[0],viewers:cfg[1],manage_mode:mg[0],managers:mg[1]});
+        await c.commit();
+        }catch(e){await c.rollback().catch(()=>{});throw e;}finally{c.release();}
 
         res.json({
             success: true,
@@ -218,9 +260,9 @@ router.post('/add', async (req, res) => {
 
         console.error('Sidebar ADD Error:', err);
 
-        res.status(500).json({
+        res.status(err.status||500).json({
             success: false,
-            message: 'Gagal menambah menu.'
+            message: err.status?err.message:'Gagal menambah menu.'
         });
 
     }
@@ -231,7 +273,7 @@ router.post('/add', async (req, res) => {
 // =====================================
 // Helper: Semak pemilikan menu
 // =====================================
-async function canManageMenu(user, menu) { return access.manage(user,menu) && await access.manageable(pool,user,menu.id); }
+async function canManageMenu(user, menu) { return access.manageable(pool,user,menu.id); }
 
 // =====================================
 // Helper: Validate URL
@@ -339,10 +381,16 @@ router.put('/update/:id', async (req, res) => {
         const scope=req.body.menu_scope||menu.menu_scope;
         if(!['personal','company'].includes(scope)|| (scope==='company'&&(!isAdmin(user)||!user.company_id)))return res.status(403).json({message:'Ownership not permitted'});
         if(finalType!==menu.menu_type)return res.status(400).json({message:'Menu type cannot change'});
-        let cfg,mg;try{cfg=await access.config(pool,user,scope,req.body,menu);mg=await access.management(pool,user,scope,req.body,menu);}catch(e){return res.status(400).json({message:e.message});}
         const c=await pool.getConnection();try{await c.beginTransaction();
+        if(scope==='company'||menu.menu_scope==='company')await lockCurrentAdmin(c,user);
         const [[locked]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[menuId]);
-        if(!locked||!access.manage(user,locked)||!await access.manageable(c,user,menuId)||locked.menu_scope!==menu.menu_scope)throw Error('Menu changed; reload');
+        if(!locked||!await access.manageable(c,user,menuId)||locked.menu_scope!==menu.menu_scope)throw roles.error(409,'Menu changed; reload');
+        let cfg,mg,permissionMode;try{
+          permissionMode=access.permissionMode(scope,locked.parent_id,req.body,locked);
+          // Keep dormant custom settings intact while inheriting; they never grant access.
+          cfg=permissionMode==='inherit'?[locked.access_visibility,locked.access_targets]:await access.config(c,user,scope,req.body,locked);
+          mg=permissionMode==='inherit'?[locked.manage_mode,locked.manage_targets]:await access.management(c,user,scope,req.body,locked);
+        }catch(e){throw roles.error(400,e.message);}
         if(scope!==menu.menu_scope){
             if(locked.parent_id!=null){await c.rollback();return res.status(409).json({message:'Transfer the root folder instead.'});}
             if(scope==='company'){
@@ -365,8 +413,10 @@ router.put('/update/:id', async (req, res) => {
                 if(children.length||items.length){await c.rollback();return res.status(409).json({message:'Company to Personal transfer is limited to empty root menus. Use Visibility instead.'});}
             }
         }
-        await access.validateManagers(c,user,{...locked,menu_scope:scope,company_id:user.company_id,manage_mode:mg[0],manage_targets:mg[1]});
-        await c.query('UPDATE sidebar_menus SET menu_name=?,menu_icon=?,target_url=?,menu_scope=?,company_id=?,user_id=?,access_visibility=?,access_targets=?,manage_mode=?,manage_targets=? WHERE id=?',[menu_name.trim(),finalIcon,finalUrl,scope,scope==='company'?user.company_id:null,scope==='personal'?user.id:null,...cfg,...mg,menuId]);await c.commit();}catch(e){await c.rollback();throw e;}finally{c.release();}
+        await access.validateManagers(c,user,{...locked,menu_scope:scope,company_id:user.company_id,permission_mode:permissionMode,access_visibility:cfg[0],access_targets:cfg[1],manage_mode:mg[0],manage_targets:mg[1]});
+        await c.query('UPDATE sidebar_menus SET menu_name=?,menu_icon=?,target_url=?,menu_scope=?,company_id=?,user_id=?,access_visibility=?,access_targets=?,manage_mode=?,manage_targets=?,permission_mode=? WHERE id=?',[menu_name.trim(),finalIcon,finalUrl,scope,scope==='company'?user.company_id:null,scope==='personal'?user.id:null,...cfg,...mg,permissionMode,menuId]);
+        if(scope==='company'||locked.menu_scope==='company'){await roles.audit(c,user.company_id,user.id,null,'workspace_permissions_updated',{folder_id:menuId,previous:{scope:locked.menu_scope,permission_mode:locked.permission_mode||'custom',visibility:locked.access_visibility,viewers:locked.access_targets,manage_mode:locked.manage_mode,managers:locked.manage_targets},next:{scope,permission_mode:permissionMode,visibility:cfg[0],viewers:cfg[1],manage_mode:mg[0],managers:mg[1]}});}
+        await c.commit();}catch(e){await c.rollback();throw e;}finally{c.release();}
 
         res.json({
             success: true,
@@ -377,9 +427,9 @@ router.put('/update/:id', async (req, res) => {
 
         console.error('Sidebar UPDATE Error:', err);
 
-        res.status(500).json({
+        res.status(err.status||500).json({
             success: false,
-            message: 'Gagal mengemaskini menu.'
+            message: err.status?err.message:'Gagal mengemaskini menu.'
         });
 
     }

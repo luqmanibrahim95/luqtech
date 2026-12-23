@@ -18,6 +18,7 @@ function getStatusBadge(status) {
 }
 
 async function loadProcedureList() {
+    const routePanel = document.getElementById('mainContent');
 
     const centerPanel =
         document.querySelector('.center-panel');
@@ -34,6 +35,7 @@ async function loadProcedureList() {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (!result.success) {
 
@@ -51,7 +53,7 @@ async function loadProcedureList() {
 
                 <button
                 class="btn btn-primary"
-                onclick="showAddProcedureForm()">
+                data-module-write="procedure" onclick="showAddProcedureForm()">
                 ➕ Tambah Procedure
                 </button>
 
@@ -101,13 +103,13 @@ async function loadProcedureList() {
 
                         <button
                         class="btn btn-secondary"
-                        onclick="editProcedure(${proc.id})">
+                        data-module-write="procedure" onclick="editProcedure(${proc.id})">
                         ✏ Edit
                         </button>
 
                         <button
                         class="btn btn-danger"
-                        onclick="deleteProcedure(${proc.id})">
+                        data-module-write="procedure" onclick="deleteProcedure(${proc.id})">
                         🗑 Delete
                         </button>
 
@@ -128,6 +130,7 @@ async function loadProcedureList() {
         centerPanel.innerHTML = html;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -138,6 +141,7 @@ async function loadProcedureList() {
 }
 
 function showAddProcedureForm() {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('procedure')) return;
 
     const centerPanel = document.querySelector('.center-panel');
 
@@ -154,7 +158,7 @@ function showAddProcedureForm() {
             <label>Kod Prosedur</label><br>
             <input type="text" id="procedureCode"><br><br>
 
-            <button onclick="saveProcedure()">
+            <button data-module-write="procedure" onclick="saveProcedure()">
                 Simpan
             </button>
 
@@ -167,6 +171,8 @@ function showAddProcedureForm() {
 }
 
 async function saveProcedure() {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('procedure')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const procedureName =
         document.getElementById('procedureName').value.trim();
@@ -198,6 +204,7 @@ async function saveProcedure() {
         );
 
         const result = await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -212,6 +219,7 @@ async function saveProcedure() {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -222,6 +230,8 @@ async function saveProcedure() {
 }
 
 async function editProcedure(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('procedure')) return;
+    const routePanel = document.getElementById('mainContent');
 
     try {
 
@@ -230,6 +240,7 @@ async function editProcedure(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (!result.success) {
             alert('Data tidak dijumpai.');
@@ -261,7 +272,7 @@ async function editProcedure(id) {
                 value="${proc.procedure_code}">
             <br><br>
 
-            <button onclick="updateProcedure(${proc.id})">
+            <button data-module-write="procedure" onclick="updateProcedure(${proc.id})">
                 Simpan
             </button>
 
@@ -271,6 +282,7 @@ async function editProcedure(id) {
         `;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -281,6 +293,8 @@ async function editProcedure(id) {
 }
 
 async function updateProcedure(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('procedure')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const procedureName =
         document.getElementById('procedureName').value.trim();
@@ -307,6 +321,7 @@ async function updateProcedure(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -321,6 +336,7 @@ async function updateProcedure(id) {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -331,6 +347,8 @@ async function updateProcedure(id) {
 }
 
 async function deleteProcedure(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('procedure')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const confirmDelete = confirm(
         'Adakah anda pasti mahu padam prosedur ini?'
@@ -352,6 +370,7 @@ async function deleteProcedure(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -366,6 +385,7 @@ async function deleteProcedure(id) {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -376,6 +396,7 @@ async function deleteProcedure(id) {
 }
 
 async function openProcedure(id) {
+    const routePanel = document.getElementById('mainContent');
 
     try {
 
@@ -386,6 +407,7 @@ async function openProcedure(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (!result.success) {
 
@@ -477,12 +499,12 @@ async function openProcedure(id) {
 
                     <input
                         type="file"
-                        id="pdfUpload"
+                        id="pdfUpload" data-module-write="procedure"
                         accept="application/pdf">
 
                     <button
                         class="btn btn-primary"
-                        onclick="uploadProcedurePDF(${proc.id})">
+                        data-module-write="procedure" onclick="uploadProcedurePDF(${proc.id})">
 
                         📤 Upload PDF
 
@@ -538,6 +560,7 @@ async function openProcedure(id) {
         `;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -548,6 +571,8 @@ async function openProcedure(id) {
 }
 /*
 async function saveProcedureContent(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('procedure')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const content =
         document.getElementById(
@@ -573,6 +598,7 @@ async function saveProcedureContent(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -589,6 +615,7 @@ async function saveProcedureContent(id) {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -600,6 +627,8 @@ async function saveProcedureContent(id) {
 */
 
 async function uploadProcedurePDF(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('procedure')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const file =
         document
@@ -641,6 +670,7 @@ async function uploadProcedurePDF(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -655,6 +685,7 @@ async function uploadProcedurePDF(id) {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 

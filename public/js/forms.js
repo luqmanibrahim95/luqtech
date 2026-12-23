@@ -1,4 +1,5 @@
 async function loadFormList() {
+    const routePanel = document.getElementById('mainContent');
 
     const centerPanel =
         document.querySelector('.center-panel');
@@ -13,13 +14,14 @@ async function loadFormList() {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         let html = `
             <div class="form-page">
 
                 <h2>📋 Senarai Form</h2>
 
-                <button onclick="showAddForm()">
+                <button data-module-write="forms" onclick="showAddForm()">
                     ➕ Tambah Form
                 </button>
 
@@ -51,7 +53,7 @@ async function loadFormList() {
                         </strong>
 
                         <button
-                            onclick="deleteForm(${form.id})">
+                            data-module-write="forms" onclick="deleteForm(${form.id})">
 
                             🗑 Delete
 
@@ -77,6 +79,7 @@ async function loadFormList() {
         centerPanel.innerHTML = html;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -88,6 +91,7 @@ async function loadFormList() {
 }
 
 function showAddForm() {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
 
     const centerPanel =
         document.querySelector('.center-panel');
@@ -128,7 +132,7 @@ function showAddForm() {
         </select>
 
         <button
-            onclick="saveForm()">
+            data-module-write="forms" onclick="saveForm()">
 
             Simpan
 
@@ -146,6 +150,8 @@ function showAddForm() {
 }
 
 async function saveForm() {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const formCode =
         document.getElementById(
@@ -194,6 +200,7 @@ async function saveForm() {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -206,6 +213,7 @@ async function saveForm() {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -218,6 +226,7 @@ async function saveForm() {
 }
 
 async function openForm(id) {
+    const routePanel = document.getElementById('mainContent');
 
     try {
 
@@ -228,6 +237,7 @@ async function openForm(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (!result.success) {
 
@@ -246,7 +256,7 @@ async function openForm(id) {
             </h2>
 
             <button
-                onclick="showEditForm(${form.id})">
+                data-module-write="forms" onclick="showEditForm(${form.id})">
 
                 ✏ Edit Form
 
@@ -287,7 +297,7 @@ async function openForm(id) {
                         </small>
 
                         <button
-                            onclick="
+                            data-module-write="forms" onclick="
                                 editField(
                                     ${field.id},
                                     '${field.field_label}',
@@ -301,7 +311,7 @@ async function openForm(id) {
                         </button>
 
                         <button
-                            onclick="
+                            data-module-write="forms" onclick="
                                 deleteField(
                                     ${field.id},
                                     ${form.id}
@@ -325,7 +335,7 @@ async function openForm(id) {
 
             <hr>
 
-            <h3>Tambah Field</h3>
+            <section data-module-write="forms"><h3>Tambah Field</h3>
 
             <label>Field Label</label>
             <br>
@@ -362,11 +372,11 @@ async function openForm(id) {
             <br><br>
 
             <button
-                onclick="saveField(${form.id})">
+                data-module-write="forms" onclick="saveField(${form.id})">
 
                 ➕ Tambah Field
 
-            </button>
+            </button></section>
 
             <br><br>
 
@@ -398,6 +408,7 @@ async function openForm(id) {
         ).innerHTML = html;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -406,6 +417,8 @@ async function openForm(id) {
 }
 
 async function saveField(formId) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const fieldLabel =
         document.getElementById(
@@ -446,6 +459,7 @@ async function saveField(formId) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -454,6 +468,7 @@ async function saveField(formId) {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -462,6 +477,7 @@ async function saveField(formId) {
 }
 
 async function previewForm(id) {
+    const routePanel = document.getElementById('mainContent');
 
     try {
 
@@ -472,6 +488,7 @@ async function previewForm(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (!result.success) {
 
@@ -583,7 +600,7 @@ async function previewForm(id) {
         html += `
 
             <button
-                onclick="submitForm(${form.id})">
+                data-module-write="forms" onclick="submitForm(${form.id})">
 
                 Submit
 
@@ -603,6 +620,7 @@ async function previewForm(id) {
         ).innerHTML = html;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -613,6 +631,8 @@ async function previewForm(id) {
 }
 
 async function submitForm(formId) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const inputs =
         document.querySelectorAll(
@@ -658,6 +678,7 @@ async function submitForm(formId) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -674,6 +695,7 @@ async function submitForm(formId) {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -686,6 +708,7 @@ async function submitForm(formId) {
 }
 
 async function viewRecords(formId) {
+    const routePanel = document.getElementById('mainContent');
 
     try {
 
@@ -696,6 +719,7 @@ async function viewRecords(formId) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         let html = `
 
@@ -771,6 +795,7 @@ async function viewRecords(formId) {
         ).innerHTML = html;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -782,6 +807,7 @@ async function openRecord(
     recordId,
     formId
 ) {
+    const routePanel = document.getElementById('mainContent');
 
     try {
 
@@ -792,6 +818,7 @@ async function openRecord(
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         let html = `
 
@@ -847,6 +874,7 @@ async function openRecord(
         ).innerHTML = html;
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -855,6 +883,8 @@ async function openRecord(
 }
 
 async function loadProcedureOptions() {
+    if (window.luqModuleCanView && !window.luqModuleCanView("procedure")) return;
+    const routePanel = document.getElementById('mainContent');
 
     try {
 
@@ -865,6 +895,7 @@ async function loadProcedureOptions() {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         const select =
             document.getElementById(
@@ -884,6 +915,7 @@ async function loadProcedureOptions() {
         });
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -895,6 +927,8 @@ async function deleteField(
     fieldId,
     formId
 ) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     if (
         !confirm(
@@ -916,6 +950,7 @@ async function deleteField(
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -930,6 +965,7 @@ async function deleteField(
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -942,6 +978,8 @@ async function deleteField(
 }
 
 async function deleteForm(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     if (
         !confirm(
@@ -963,6 +1001,7 @@ async function deleteForm(id) {
 
         const result =
             await response.json();
+        if (!routePanel?.isConnected) return;
 
         if (result.success) {
 
@@ -975,6 +1014,7 @@ async function deleteForm(id) {
         }
 
     } catch (err) {
+        if (!routePanel?.isConnected) return;
 
         console.error(err);
 
@@ -985,6 +1025,8 @@ async function deleteForm(id) {
 }
 
 async function showEditForm(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const response =
         await fetch(
@@ -993,6 +1035,7 @@ async function showEditForm(id) {
 
     const result =
         await response.json();
+        if (!routePanel?.isConnected) return;
 
     const form =
         result.form;
@@ -1031,7 +1074,7 @@ async function showEditForm(id) {
         <br><br>
 
         <button
-            onclick="saveFormEdit(${form.id})">
+            data-module-write="forms" onclick="saveFormEdit(${form.id})">
 
             💾 Save
 
@@ -1049,6 +1092,8 @@ async function showEditForm(id) {
 }
 
 async function saveFormEdit(id) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const form_code =
         document.getElementById(
@@ -1078,6 +1123,7 @@ async function saveFormEdit(id) {
 
     const result =
         await response.json();
+        if (!routePanel?.isConnected) return;
 
     if (result.success) {
 
@@ -1097,6 +1143,8 @@ async function editField(
     oldType,
     formId
 ) {
+    if (window.luqModuleCanManage && !window.luqModuleCanManage('forms')) return;
+    const routePanel = document.getElementById('mainContent');
 
     const newLabel =
         prompt(
@@ -1125,6 +1173,7 @@ async function editField(
 
     const result =
         await response.json();
+        if (!routePanel?.isConnected) return;
 
     if (result.success) {
 

@@ -1,0 +1,7 @@
+#guestPanel[hidden],#signedInPanel[hidden],#sessionChecking[hidden],#sessionRetry[hidden],#luqSessionWarning[hidden]{display:none!important}
+.login-box .portal-session-message{color:#e9f5ee;margin-bottom:14px}
+.login-box .portal-logout{background:transparent;border:1px solid rgba(255,255,255,.3);color:#f1d26a}
+#luqSessionWarning{position:fixed;bottom:20px;right:20px;z-index:100000;background:#fff;color:#172b48;border:1px solid #e2b44e;border-left:5px solid #d39c27;border-radius:10px;padding:15px;max-width:min(400px,calc(100vw - 40px));box-shadow:0 8px 35px #162a4930;font:14px/1.5 Arial,sans-serif}
+#luqSessionWarning strong{display:block;font-size:16px;margin-bottom:4px}
+#luqSessionWarning button{margin-top:10px;background:#254777;color:white;border:0;border-radius:6px;padding:8px 12px;cursor:pointer;font:inherit}
+#luqSessionWarning button:disabled{opacity:.55;cursor:wait}

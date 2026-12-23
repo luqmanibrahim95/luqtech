@@ -36,18 +36,21 @@ async function loadCompanyMembers() {
     </section>`;
 
   try {
-    const [userData, departments, membersData] = await Promise.all([
+    const [userData, departments, membersData, roleData] = await Promise.all([
       companyMembersFetchJson('/api/check-user'),
       getDepartments(),
-      companyMembersFetchJson('/api/org-chart/company-members')
+      companyMembersFetchJson('/api/org-chart/company-members'),
+      companyMembersFetchJson('/api/company-roles')
     ]);
+    if (!panel.isConnected) return;
     if (!userData.user) throw new Error('Maklumat pengguna tidak dijumpai. Sila log masuk semula.');
     if (!membersData.success) throw new Error(membersData.message || 'Gagal mengambil senarai ahli.');
 
     const currentUser = userData.user;
     const members = Array.isArray(membersData.members) ? membersData.members : [];
-    renderCompanyMembers(members, departments, currentUser);
+    renderCompanyMembers(members.map(m=>({...m,is_primary:String(m.id)===String(roleData.primary_id)})), departments, currentUser);
   } catch (err) {
+    if (!panel.isConnected) return;
     console.error('Load company members failed:', err);
     panel.innerHTML = `
       <section class="cm-page">
@@ -59,7 +62,7 @@ async function loadCompanyMembers() {
         </div>
       </section>`;
     if (/sesi|log masuk/i.test(err.message || '')) {
-      setTimeout(() => { window.location.href = '/'; }, 1800);
+      setTimeout(() => { if(panel.isConnected) window.location.href = '/'; }, 1800);
     }
   }
 }
@@ -96,17 +99,18 @@ function renderCompanyMembers(members, departments, currentUser) {
       })
     ].join('');
 
-    const roleTag = isAdmin
+    const roleTag = member.is_primary ? '<span class="cm-role cm-role-admin">Primary Administrator</span>' : isAdmin
       ? '<span class="cm-role cm-role-admin">Administrator</span>'
-      : '<span class="cm-role cm-role-staff">Staff</span>';
+      : '<span class="cm-role cm-role-staff">User</span>';
 
-    const actions = Number(currentUser.is_admin) === 1 && !isAdmin && !isSelf ? `
-      <button class="cm-btn cm-btn-secondary cm-promote-btn" type="button" onclick="promoteToAdmin(${id})" title="Jadikan administrator">
-        <span aria-hidden="true">↑</span> Promote to Admin
-      </button>
-      <button class="cm-btn cm-btn-danger-ghost" type="button" onclick="removeMember(${id})" title="Keluarkan ahli" aria-label="Keluarkan ${safeName}">
-        <span aria-hidden="true">×</span>
-      </button>` : (isSelf ? '<span class="cm-self-label">You</span>' : (isAdmin && Number(currentUser.is_admin) === 1 ? `<button class="cm-btn cm-btn-secondary" type="button" ${adminCount <= 1 ? 'disabled' : ''} onclick="demoteAdmin(${id})">↓ Demote to Staff</button>` : ''));
+    const canPromote=currentUser.is_primary&&!isAdmin&&!isSelf;
+    const canDemote=currentUser.is_primary&&isAdmin&&!member.is_primary&&!isSelf;
+    const canRemove=Number(currentUser.is_admin)===1&&!isAdmin&&!isSelf;
+    const actions = isSelf?'<span class="cm-self-label">You</span>':[
+      canPromote?`<button class="cm-btn cm-btn-secondary" type="button" onclick="promoteToAdmin(${id})">↑ Promote to Admin</button>`:'',
+      canDemote?`<button class="cm-btn cm-btn-secondary" type="button" onclick="demoteAdmin(${id})">↓ Demote to User</button>`:'',
+      canRemove?`<button class="cm-btn cm-btn-danger-ghost" type="button" onclick="removeMember(${id})" title="Remove user">×</button>`:''
+    ].join('');
 
     const searchText = companyMembersEscape(`${name} ${member.email || ''} ${member.position || ''} ${member.department_name || ''} ${member.id}`.toLowerCase());
 
@@ -161,13 +165,13 @@ function renderCompanyMembers(members, departments, currentUser) {
       <div class="cm-stats">
         <div class="cm-stat-card"><span class="cm-stat-icon cm-stat-blue">♙</span><div><strong>${members.length}</strong><span>Total Members</span></div></div>
         <div class="cm-stat-card"><span class="cm-stat-icon cm-stat-purple">⚙</span><div><strong>${adminCount}</strong><span>Administrators</span></div></div>
-        <div class="cm-stat-card"><span class="cm-stat-icon cm-stat-green">♧</span><div><strong>${staffCount}</strong><span>Staff Members</span></div></div>
+        <div class="cm-stat-card"><span class="cm-stat-icon cm-stat-green">♧</span><div><strong>${staffCount}</strong><span>Users</span></div></div>
       </div>
 
       <div class="cm-toolbar">
         <div class="cm-search-wrap"><span aria-hidden="true">⌕</span><input id="cmMemberSearch" type="search" placeholder="Search by name, email, User ID, position..." autocomplete="off"></div>
         <select id="cmRoleFilter" class="cm-filter" aria-label="Filter by role">
-          <option value="all">All roles</option><option value="admin">Administrators</option><option value="staff">Staff</option>
+          <option value="all">All roles</option><option value="admin">Administrators</option><option value="staff">Users</option>
         </select>
         <span class="cm-results-count" id="cmResultsCount">${members.length} members</span>
       </div>
@@ -223,6 +227,7 @@ function setCompanyMemberFeedback(userId, message, isError = false) {
 }
 
 async function removeMember(userId) {
+  const panel = document.getElementById('mainContent');
   if (!confirm('Adakah anda pasti mahu keluarkan pengguna ini dari syarikat?')) return;
   try {
     const data = await companyMembersFetchJson('/api/remove-member', {
@@ -230,14 +235,16 @@ async function removeMember(userId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId })
     });
+    if (!panel?.isConnected) return;
     if (data.success) {
       alert('Pengguna telah dikeluarkan.');
-      loadCompanyMembers();
+      if(panel?.isConnected) loadCompanyMembers();
     } else alert(data.message || 'Gagal keluarkan pengguna.');
-  } catch (err) { alert(err.message || 'Gagal keluarkan pengguna.'); }
+  } catch (err) { if(panel?.isConnected) alert(err.message || 'Gagal keluarkan pengguna.'); }
 }
 
 async function promoteToAdmin(userId) {
+  const panel = document.getElementById('mainContent');
   if (!confirm('Anda pasti mahu jadikan pengguna ini sebagai admin?')) return;
   try {
     const data = await companyMembersFetchJson('/api/promote-admin', {
@@ -245,14 +252,16 @@ async function promoteToAdmin(userId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId })
     });
+    if (!panel?.isConnected) return;
     if (data.success) {
       alert('Pengguna telah dijadikan admin.');
-      loadCompanyMembers();
+      if(panel?.isConnected) loadCompanyMembers();
     } else alert(data.message || 'Gagal naik taraf.');
-  } catch (err) { alert(err.message || 'Gagal naik taraf.'); }
+  } catch (err) { if(panel?.isConnected) alert(err.message || 'Gagal naik taraf.'); }
 }
 
 async function saveOrgInfo(userId) {
+  const panel = document.getElementById('mainContent');
   const positionEl = document.getElementById(`position_${userId}`);
   const departmentEl = document.getElementById(`department_${userId}`);
   const parentEl = document.getElementById(`parent_${userId}`);
@@ -281,8 +290,8 @@ async function saveOrgInfo(userId) {
       });
       if (!data.success) throw new Error(data.message || 'Gagal padam dari carta.');
       orgSaved=true;
-      alert('Reporting structure removed. Review custom fields after reload; custom edits were not saved.');
-      loadCompanyMembers();
+      if(panel?.isConnected) alert('Reporting structure removed. Review custom fields after reload; custom edits were not saved.');
+      if(panel?.isConnected) loadCompanyMembers();
       return;
     }
 
@@ -299,20 +308,21 @@ async function saveOrgInfo(userId) {
     });
     if (!data.success) throw new Error(data.message || 'Gagal simpan maklumat.');
     orgSaved=true;
-    if(departmentChanged){alert('Organisation saved. Review applicable custom fields after reload; custom edits were not saved.');loadCompanyMembers();return;}
+    if(departmentChanged){if(panel?.isConnected) alert('Organisation saved. Review applicable custom fields after reload; custom edits were not saved.');if(panel?.isConnected) loadCompanyMembers();return;}
     await window.luqCustomFields?.save(userId,custom);
-    setCompanyMemberFeedback(userId, 'Changes saved successfully.');
+    if(panel?.isConnected) setCompanyMemberFeedback(userId, 'Changes saved successfully.');
   } catch (err) {
     console.error('Save company member failed:', err);
-    setCompanyMemberFeedback(userId, (orgSaved?'Organisation saved; custom information failed: ':'')+(err.message || 'Gagal menyimpan maklumat.'), true);
+    if(panel?.isConnected) setCompanyMemberFeedback(userId, (orgSaved?'Organisation saved; custom information failed: ':'')+(err.message || 'Gagal menyimpan maklumat.'), true);
   } finally {saveButton.disabled=false;}
 }
 
 async function demoteAdmin(userId) {
-  if (!confirm('Demote this administrator to Staff? Company documents will be retained. Folder handover may be required.')) return;
+  const panel = document.getElementById('mainContent');
+  if (!confirm('Demote this administrator to User? Company documents will be retained. Folder handover may be required.')) return;
   try {
     await companyMembersFetchJson('/api/demote-admin', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:userId})});
-    alert('Administrator demoted to Staff.');
-    loadCompanyMembers();
-  } catch(err) { alert(err.message || 'Demotion failed.'); }
+    if(panel?.isConnected) alert('Administrator demoted to User.');
+    if(panel?.isConnected) loadCompanyMembers();
+  } catch(err) { if(panel?.isConnected) alert(err.message || 'Demotion failed.'); }
 }

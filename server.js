@@ -34,6 +34,7 @@ const billingService = createBillingService({ pool });
 const billingPermissions = require('./utils/billing_admins').createBillingAdminService(pool);
 const access = createAccessMiddleware({ pool, enabled: subscriptionAccessEnabled, providerMode: billingMode });
 const docs = createDocumentAccess(pool);
+const moduleAccess = require('./middleware/module_permissions').createModuleGuard(pool);
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), createWebhookHandler(billingService));
 
 app.use('/api', requestSecurity.originGuard);
@@ -42,6 +43,7 @@ app.use(express.json());
 app.use(cookieParser(COOKIE_SECRET));
 app.use(parseUser);
 // Always protect private assets, including when billing and access enforcement are OFF.
+app.use('/uploads/procedures',moduleAccess.procedure);
 mountProtectedAssets(app,{root:__dirname,access,docs});
 
 // Import routes
@@ -59,9 +61,13 @@ const workspaceRoutes = require('./routes/workspace');
 
 // Subscription access check occurs before module handlers and upload middleware.
 app.use('/api', requestSecurity.sessionGuard);
+// Session status/activity are personal authentication APIs; no subscription check or Stripe call.
+app.use('/api', require('./routes/session').createSessionRouter(pool));
 app.use('/api', access.guard);
 app.get('/api/access/status', access.status);
+app.use('/api',moduleAccess.api);
 mountDocumentGuards(app,docs);
+app.use('/api',require('./routes/company_roles').createCompanyRolesRouter(pool));
 
 // Company billing replaces the Stage 1 temporary Checkout endpoint.
 app.use('/api', createBillingRouter({ service: billingService, permissions: billingPermissions }));

@@ -114,10 +114,10 @@ test('Profile images in current and legacy paths require own or same-company act
   assert.equal((await f.request('/uploads/profiles/other.png')).status,404);
 });
 test('Signed session is refreshed from DB; inactive, unverified, old authentication versions rejected',async()=>{
-  let row={status:'active',email_verified:1,auth_version:1,company_id:2,is_admin:0};
-  const middleware=createParseUser({query:async()=>[[row]]});
+  let row={status:'active',email_verified:1,auth_version:1,company_id:2,is_admin:0,created_ms:1000,last_activity_ms:1000};
+  const middleware=createParseUser({query:async()=>[[row]]},()=>2000);
   async function validate(){
-    const req={signedCookies:{user:JSON.stringify(session(1,1))}};let cleared=false;
+    const req={signedCookies:{user:JSON.stringify({...session(1,1),session_token:'a'.repeat(64)})}};let cleared=false;
     await middleware(req,{clearCookie(){cleared=true;}},err=>{if(err)throw err;});
     return {user:req.user,cleared};
   }

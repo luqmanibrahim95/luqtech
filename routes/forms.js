@@ -23,6 +23,7 @@ router.post('/create', async (req, res) => {
 
     }
 
+    if(req.modulePermissions?.procedure==='none'&&linked_procedure_id)return res.status(403).json({success:false,message:'Procedure access required to link a procedure.'});
     if (!form_code || !form_name) {
 
         return res.status(400).json({
@@ -448,17 +449,20 @@ router.put('/update/:id', async (req, res) => {
         linked_procedure_id
     } = req.body;
 
+    const changeLink=Object.hasOwn(req.body,'linked_procedure_id');
+    if(changeLink&&req.modulePermissions?.procedure==='none')return res.status(403).json({success:false,message:'Procedure access required to change a linked procedure.'});
     try {
 
         await pool.query(
             `UPDATE forms
              SET form_code = ?,
                  form_name = ?,
-                 linked_procedure_id = ?
+                 linked_procedure_id = IF(?, ?, linked_procedure_id)
              WHERE id = ? AND company_id = ?`,
             [
                 form_code,
                 form_name,
+                changeLink?1:0,
                 linked_procedure_id || null,
                 req.params.id, req.user.company_id
             ]

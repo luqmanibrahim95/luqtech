@@ -4,13 +4,18 @@
 window.loadPlanningCalendar = function () {
   const root = document.querySelector('.center-panel');
   if (!root) return;
+  const routeSignal = window.luqRouteSignal?.();
+  let renderController = new AbortController();
+  let calendarInstance = null;
+  const clearView = () => { renderController.abort(); renderController = new AbortController(); if(calendarInstance){calendarInstance.destroy();calendarInstance=null;} };
+  routeSignal?.addEventListener("abort", clearView, {once:true});
 
   let holidayDraft = [];
   let holidayMultipleDates = new Set();
   const state = { tasks: [], projects: [], calendars: [], calendarDetails: {}, dependencies: [], customColumns: [], customValues: {}, visibleCustomColumns: [], visibleGanttColumns: ['start','finish','period','progress','status'], view: 'gantt', selectedTaskId: null, monthOffset: 0, timelineScrollLeft: null, collapsedWbs: new Set(), selectedWbsIds: new Set(), calendarShowSummary: false, selectedProjectIds: null, workingDayOverrides: [] };
   const calendarSummaryPreferenceKey = `luqtech_calendar_show_summary_${window.currentUser?.id || window.userId || 'default'}`;
   try { state.calendarShowSummary = localStorage.getItem(calendarSummaryPreferenceKey) === 'true'; } catch (_) {}
-  const isAdmin = Boolean(window.isAdmin);
+  const isAdmin = window.luqModuleCanManage ? window.luqModuleCanManage('planning') : Boolean(window.isAdmin);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const dateOnly = value => {
     if (!value) return null;
@@ -777,6 +782,8 @@ window.loadPlanningCalendar = function () {
     renderView();
   }
   function renderView() {
+    if (!root.isConnected) return;
+    clearView();
     const tasks=filteredTasks();
     if(state.view==='list') renderList(tasks);
     else if(state.view==='calendar') renderCalendar(tasks);
@@ -1229,6 +1236,8 @@ window.loadPlanningCalendar = function () {
   }
 
   function renderGantt(tasks) {
+    if(!root.isConnected)return;
+    clearView();
     // Keep the column picker open when a visibility/order change triggers a re-render.
     const columnPickerWasOpen = content.querySelector('.planning-gantt-column-picker')?.open || false;
 
@@ -1370,9 +1379,9 @@ window.loadPlanningCalendar = function () {
           pointerId: event.pointerId
         };
         handle.classList.add('is-resizing');
-        window.addEventListener('pointermove', moveGanttResize, { passive: false });
-        window.addEventListener('pointerup', finishGanttResize);
-        window.addEventListener('pointercancel', cancelGanttResize);
+        window.addEventListener('pointermove', moveGanttResize, { passive: false, signal: renderController.signal });
+        window.addEventListener('pointerup', finishGanttResize, {signal:renderController.signal});
+        window.addEventListener('pointercancel', cancelGanttResize, {signal:renderController.signal});
       });
     });
 
@@ -1465,9 +1474,9 @@ window.loadPlanningCalendar = function () {
           pointerId: event.pointerId,
           didMove: false
         };
-        window.addEventListener('pointermove', handleColumnPointerMove, { passive: false });
-        window.addEventListener('pointerup', handleColumnPointerUp);
-        window.addEventListener('pointercancel', handleColumnPointerCancel);
+        window.addEventListener('pointermove', handleColumnPointerMove, { passive: false, signal: renderController.signal });
+        window.addEventListener('pointerup', handleColumnPointerUp, {signal:renderController.signal});
+        window.addEventListener('pointercancel', handleColumnPointerCancel, {signal:renderController.signal});
       });
     });
 
@@ -1676,11 +1685,11 @@ window.loadPlanningCalendar = function () {
       }
     };
     ganttRight.addEventListener('pointerdown', startLinkDrag, true);
-    window.addEventListener('pointermove', moveLinkDrag, { passive: false });
-    window.addEventListener('pointerup', finishLinkDrag);
+    window.addEventListener('pointermove', moveLinkDrag, { passive: false, signal: renderController.signal });
+    window.addEventListener('pointerup', finishLinkDrag, {signal:renderController.signal});
     window.addEventListener('pointercancel', () => {
       if (linkDrag) { linkDrag = null; clearLinkPreview(); }
-    });
+    }, {signal:renderController.signal});
 
     // Click-and-hold pan: every pixel dragged moves the canvas by the same number of pixels.
     let pointerId = null;
@@ -1826,7 +1835,7 @@ window.loadPlanningCalendar = function () {
         : state.calendarDetails[String(calendarId)] || null;
     });
 
-    const calendar = new FullCalendar.Calendar($('#planningCalendar'), {
+    const calendar = calendarInstance = new FullCalendar.Calendar($('#planningCalendar'), {
       initialView:'dayGridMonth',
       locale:'ms',
       height:'auto',
@@ -1916,6 +1925,7 @@ window.loadPlanningCalendar = function () {
 
 
   function showPlanningConfirm({ title, message, taskName, dependencies = [], warning = false, confirmLabel = 'Delete Task' }) {
+    if(!root.isConnected) return Promise.resolve(false);
     return new Promise(resolve => {
       const overlay = document.createElement('div');
       overlay.className = 'planning-confirm-overlay';
@@ -1929,7 +1939,9 @@ window.loadPlanningCalendar = function () {
           <div class="planning-confirm-actions"><button type="button" class="planning-btn planning-btn-secondary" data-confirm-cancel>Cancel</button><button type="button" class="planning-btn planning-btn-danger" data-confirm-accept>${esc(confirmLabel)}</button></div>
         </section>`;
       document.body.appendChild(overlay);
-      const finish = value => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(value); };
+      const onAbort = () => finish(false);
+      const finish = value => { overlay.remove(); document.removeEventListener('keydown', onKey); routeSignal?.removeEventListener('abort', onAbort); resolve(value); };
+      routeSignal?.addEventListener('abort', onAbort, {once:true});
       const onKey = event => { if (event.key === 'Escape') finish(false); };
       overlay.addEventListener('click', event => {
         if (event.target === overlay || event.target.closest('[data-confirm-cancel]')) finish(false);
@@ -2052,6 +2064,8 @@ window.loadPlanningCalendar = function () {
     if (preview) preview.style.width = `${progress}%`;
   }
   async function loadData(){
+    if (!root.isConnected) return;
+    clearView();
     content.innerHTML='<div class="planning-loading">Loading master planning...</div>';
     try{
       const [taskRes,projectRes,dependencyRes,calendarRes]=await Promise.all([fetch('/api/planning-tasks'),fetch('/api/planning-projects'),fetch('/api/planning-dependencies'),fetch('/api/planning-calendars')]);
@@ -2074,6 +2088,7 @@ window.loadPlanningCalendar = function () {
       if (state.selectedProjectIds !== null) state.selectedProjectIds = new Set([...state.selectedProjectIds].filter(id => state.projects.some(p => String(p.id) === id)));
       state.dependencies=dependencyData.success?(dependencyData.dependencies||[]):[];
       await loadCustomColumns(); await loadCustomValues();
+      if (!root.isConnected) return;
       if (state.selectedTaskId) {
         const selected = state.tasks.find(t => String(t.id) === String(state.selectedTaskId));
         if (selected) renderParentTaskOptions(selected.id, selected.parent_task_id);
@@ -2089,13 +2104,13 @@ window.loadPlanningCalendar = function () {
   }));
   document.addEventListener('click', event => {
     if (!event.target.closest('#planningWbsContextMenu')) closeWbsContextMenu();
-  });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeWbsContextMenu(); });
+  }, {signal:routeSignal});
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeWbsContextMenu(); }, {signal:routeSignal});
 
   root.querySelectorAll('[data-view]').forEach(btn=>btn.addEventListener('click',()=>setView(btn.dataset.view)));
   $('#planningProjectFilterTrigger').addEventListener('click', () => {
     if ($('#planningProjectFilterPanel').hidden) openProjectFilter(); else closeProjectFilter();
-  });
+  }, {signal:routeSignal});
   $('#planningProjectFilterOptions').addEventListener('change', event => {
     const checkbox = event.target.closest('[data-project-filter-id]');
     if (!checkbox) return;
@@ -2125,8 +2140,8 @@ window.loadPlanningCalendar = function () {
   });
   document.addEventListener('click', event => {
     if (!event.target.closest('#planningProjectFilterWrap')) closeProjectFilter();
-  });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeProjectFilter(); });
+  }, {signal:routeSignal});
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeProjectFilter(); }, {signal:routeSignal});
   $('#planningSearch').addEventListener('input',renderView);
   $('#planningRefresh').addEventListener('click',loadData);$('#planningAddTask')?.addEventListener('click',openNewTask);
   $('#planningManageProjects')?.addEventListener('click',openProjectsModal);

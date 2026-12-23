@@ -28,3 +28,20 @@
 #customMenuForm .workspace-edit-footer {flex:0 0 auto;background:white;border-top:1px solid #e1e7ef;padding-top:10px;}
 #customMenuForm .workspace-edit-footer .custom-menu-form-actions {margin-top:0;}
 #customMenuForm .custom-menu-message {max-height:70px;overflow:auto;}
+
+/* Tabbed folder/link settings: all inputs stay mounted for a single save. */
+#customMenuBackdrop > .custom-menu-modal {width:min(650px,100%);height:min(535px,calc(100vh - 24px));height:min(535px,calc(100dvh - 24px));padding:24px;}
+#customMenuBackdrop .custom-menu-modal-head {margin-bottom:16px;}
+#customMenuForm {gap:12px;}
+#customMenuForm [hidden] {display:none!important;}
+#customMenuForm .workspace-edit-tabs {display:flex;gap:6px;flex:0 0 auto;padding-bottom:10px;border-bottom:1px solid #dce4ee;}
+#customMenuForm .workspace-edit-tabs button {flex:1 1 0;min-width:0;padding:10px 8px;border:1px solid #dce4ee;border-radius:7px;background:#f5f7fa;color:#314866;font:600 13px 'Segoe UI',sans-serif;cursor:pointer;}
+#customMenuForm .workspace-edit-tabs button[aria-selected="true"] {border-color:#29487f;background:#29487f;color:#fff;}
+#customMenuForm .workspace-edit-tabs button:focus-visible,#customMenuForm .workspace-edit-text-button:focus-visible {outline:2px solid #789bc9;outline-offset:2px;}
+#customMenuForm .workspace-edit-body {flex:1 1 auto;}
+#customMenuForm .workspace-edit-panel,#customMenuForm .workspace-policy-fields {display:flex;flex-direction:column;gap:12px;min-width:0;}
+#customMenuForm .workspace-edit-notice {border:1px solid #d9e5f5;background:#edf3fc;color:#2d466b;border-radius:9px;padding:14px;font-size:13px;line-height:1.6;}
+#customMenuForm .workspace-edit-notice p {margin:5px 0 0;color:#526780;}
+#customMenuForm .workspace-edit-text-button {display:inline-block;margin-top:12px;padding:0;border:0;background:none;color:#29487f;font:600 13px 'Segoe UI',sans-serif;cursor:pointer;}
+#customMenuForm .custom-menu-message:empty {display:none;}
+@media(max-width:520px){#customMenuBackdrop > .custom-menu-modal {padding:16px;}#customMenuForm .workspace-edit-tabs {gap:4px;}#customMenuForm .workspace-edit-tabs button{padding:10px 4px;font-size:12px;}}

@@ -1,14 +1,14 @@
 // routes/company.js
 const express = require('express');
-const pool = require('../db/db');
+const defaultPool = require('../db/db');
 const { generateCompanyCode } = require('../utils/helpers');
-const parseUser = require('../middleware/parseUser');
 const {lockCompany,removeGrantForDeparture}=require('../utils/billing_admins');
+const roles=require('../utils/company_roles');
 const memberError=(status,message)=>Object.assign(Error(message),{status});
 
+function createCompanyRouter(pool=defaultPool){
 const router = express.Router();
 
-router.use(parseUser);
 
 // GET /api/search-company
 router.get('/search-company', async (req, res) => {
@@ -75,37 +75,14 @@ router.post('/register-company', async (req, res) => {
 
     const [assigned]=await connection.query('SELECT company_id FROM users WHERE id=?',[userId]);
     if(String(assigned[0]?.company_id)!==String(newCompanyId))throw memberError(409,'Database company ID capacity requires review.');
+    await connection.query('INSERT INTO luqtech_company_primary(company_id,user_id) VALUES (?,?)',[newCompanyId,userId]);
     // New companies have one initial selected admin; additional admins may be selected later.
     await connection.query('DELETE FROM luqtech_billing_admins WHERE user_id=?',[userId]);
     await connection.query('INSERT INTO luqtech_billing_admins(company_id,user_id) VALUES (?,?)',[newCompanyId,userId]);
     await connection.commit();
 
-    const updatedUser = {
-      id: userId,
-      fullname: user.fullname,
-      email: user.email,
-      company_id: newCompanyId,
-      company_name: company_name,
-      is_admin: 1,
-      auth_version: user.auth_version
-    };
-
-    res.clearCookie('user', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'Strict',
-      path: '/'
-    });
-
-    res.cookie('user', JSON.stringify(updatedUser), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'Strict',
-      signed: true,
-      path: '/'
-    });
-
-    res.json({ success: true, message: 'Syarikat berjaya didaftarkan dan anda kini admin!' });
+    // Keep the original session ID and deadlines. parseUser reads membership from DB.
+    res.json({ success: true, message: 'Syarikat berjaya didaftarkan dan anda kini Primary Administrator!' });
   } catch (err) {
     if(connection)await connection.rollback().catch(()=>{});
     console.error('Error register company:', err);
@@ -214,7 +191,18 @@ router.post('/leave-company', async (req,res)=>{
     if(user.company_id)await lockCompany(c,user.company_id);
     const [rows]=await c.query('SELECT company_id FROM users WHERE id=? FOR UPDATE',[user.id]);
     if(!rows.length||String(rows[0].company_id||'')!==String(user.company_id||''))throw memberError(409,'Company membership changed. Refresh and retry.');
-    if(user.company_id)await removeGrantForDeparture(c,user.company_id,user.id,user.id);
+    if(user.company_id){
+      const primary=await roles.primaryId(c,user.company_id);
+      if(roles.same(primary,user.id))throw memberError(409,'Transfer Primary Administrator before leaving the company.');
+      const [members]=await c.query('SELECT id,company_id,is_admin,status FROM users WHERE company_id=? FOR UPDATE',[user.company_id]);
+      const self=members.find(u=>roles.same(u.id,user.id));
+      if(roles.admin(self)&&!primary)throw memberError(409,'Primary Administrator requires verification before an administrator can leave.');
+      await folderDeparture(c,user.company_id,members,user.id,false);
+      await removeGrantForDeparture(c,user.company_id,user.id,user.id);
+      await c.query('DELETE FROM luqtech_module_permissions WHERE company_id=? AND user_id=?',[user.company_id,user.id]);
+      await c.query('DELETE FROM luqtech_primary_transfers WHERE company_id=? AND (from_user_id=? OR to_user_id=?)',[user.company_id,user.id,user.id]);
+      await roles.audit(c,user.company_id,user.id,user.id,'member_left');
+    }
     await c.query('DELETE FROM luqtech_billing_admins WHERE user_id=?',[user.id]);
     await c.query('UPDATE users SET company_id=NULL,is_admin=NULL,auth_version=COALESCE(auth_version,0)+1 WHERE id=?',[user.id]);
     await c.commit();res.clearCookie('user',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'Strict',path:'/'});res.json({success:true});
@@ -246,6 +234,21 @@ router.get('/company-members', async (req, res) => {
 
 // Offboarding: never delete user accounts, menus or files.
 const { treeManage } = require('./workspace_access');
+async function folderDeparture(c,companyId,members,targetId,demote){
+  const remaining=members.filter(u=>Number(u.is_admin)===1&&u.status==='active'&&!roles.same(u.id,targetId));
+  const [menus]=await c.query("SELECT * FROM sidebar_menus WHERE company_id=? AND menu_scope='company' FOR UPDATE",[companyId]);
+  const map=new Map(menus.map(m=>[String(m.id),m]));
+  const departingAdmin=members.some(u=>roles.same(u.id,targetId)&&roles.admin(u));
+  const blocked=departingAdmin?menus.filter(m=>!remaining.some(u=>treeManage(u,m,map))):[];
+  if(blocked.length)throw memberError(409,'Folder handover required. Assign another administrator in Manage Workspace first: '+blocked.map(m=>m.menu_name).join(', '));
+  for(const m of menus){
+    const managers=JSON.parse(m.manage_targets||'[]').map(String);
+    const viewers=JSON.parse(m.access_targets||'[]').map(String);
+    if(!demote&&managers.includes(String(targetId)))await c.query('UPDATE sidebar_menus SET manage_targets=? WHERE id=? AND company_id=?',[JSON.stringify(managers.filter(id=>id!==String(targetId))),m.id,companyId]);
+    if(!demote&&m.access_visibility==='members'&&viewers.includes(String(targetId)))await c.query('UPDATE sidebar_menus SET access_targets=? WHERE id=? AND company_id=?',[JSON.stringify(viewers.filter(id=>id!==String(targetId))),m.id,companyId]);
+  }
+}
+
 async function offboard(req, res, demote) {
   const actor = req.user;
   const targetId = String(req.body.user_id || '');
@@ -258,25 +261,20 @@ async function offboard(req, res, demote) {
     c = await pool.getConnection();
     await c.beginTransaction();
     await lockCompany(c,actor.company_id);
-    const [users] = await c.query('SELECT id, company_id, is_admin, status FROM users WHERE company_id=? ORDER BY id FOR UPDATE',[actor.company_id]);
-    const admins = users.filter(u=>Number(u.is_admin)===1 && u.status==='active');
+    const [users] = await c.query('SELECT id, company_id, is_admin, status, email_verified FROM users WHERE company_id=? ORDER BY id FOR UPDATE',[actor.company_id]);
+    const admins = users.filter(u=>Number(u.is_admin)===1 && roles.eligible(u));
     const target = users.find(u=>String(u.id)===targetId);
     if (!admins.some(u=>String(u.id)===String(actor.id)) || !target || (Number(target.is_admin)===1)!==demote)
       throw Object.assign(Error('Invalid member or administrator permission.'),{status:403});
-    const remaining = admins.filter(u=>String(u.id)!==targetId);
-    if (!remaining.length) throw Object.assign(Error('At least one active administrator is required.'),{status:409});
-    const [menus] = await c.query("SELECT * FROM sidebar_menus WHERE company_id=? AND menu_scope='company' FOR UPDATE",[actor.company_id]);
-    const map = new Map(menus.map(m=>[String(m.id),m]));
-    const blocked = menus.filter(m=>!remaining.some(u=>treeManage(u,m,map)));
-    if (blocked.length) throw Object.assign(Error('Folder handover required. Assign another administrator in Manage Workspace first: '+blocked.map(m=>m.menu_name).join(', ')),{status:409});
-    for (const m of menus) {
-      const managers = JSON.parse(m.manage_targets || '[]').map(String);
-      const viewers = JSON.parse(m.access_targets || '[]').map(String);
-      if (managers.includes(targetId)) await c.query('UPDATE sidebar_menus SET manage_targets=? WHERE id=? AND company_id=?',[JSON.stringify(managers.filter(id=>id!==targetId)),m.id,actor.company_id]);
-      if (!demote && m.access_visibility==='members' && viewers.includes(targetId)) await c.query('UPDATE sidebar_menus SET access_targets=? WHERE id=? AND company_id=?',[JSON.stringify(viewers.filter(id=>id!==targetId)),m.id,actor.company_id]);
-    }
+    const primary=await roles.primaryId(c,actor.company_id);
+    const currentActor=admins.find(u=>roles.same(u.id,actor.id));
+    if(demote&&!roles.canChangeRole(currentActor,target,primary,true))throw memberError(403,'Only the Primary Administrator can demote another administrator.');
+    if(roles.same(target.id,primary))throw memberError(403,'Primary Administrator cannot be removed or demoted.');
+    await folderDeparture(c,actor.company_id,users,targetId,demote);
     await removeGrantForDeparture(c,actor.company_id,actor.id,targetId);
     await c.query(demote ? 'UPDATE users SET is_admin=NULL, auth_version=COALESCE(auth_version,0)+1 WHERE id=? AND company_id=?' : 'UPDATE users SET company_id=NULL, is_admin=NULL, auth_version=COALESCE(auth_version,0)+1 WHERE id=? AND company_id=?',[targetId,actor.company_id]);
+    if(!demote){await c.query('DELETE FROM luqtech_module_permissions WHERE company_id=? AND user_id=?',[actor.company_id,targetId]);await c.query('DELETE FROM luqtech_primary_transfers WHERE company_id=? AND (from_user_id=? OR to_user_id=?)',[actor.company_id,targetId,targetId]);}
+    await roles.audit(c,actor.company_id,actor.id,targetId,demote?'administrator_demoted':'member_removed');
     await c.commit();
     res.json({success:true});
   } catch(err) {
@@ -297,24 +295,24 @@ router.post('/promote-admin', async (req, res) => {
     return res.status(403).json({ success: false, message: 'Akses ditolak.' });
   }
 
+  let c;
   try {
-    // Pastikan user tersebut dari syarikat yang sama dan bukan admin
-    const [rows] = await pool.query(
-        `SELECT id FROM users WHERE id = ? AND company_id = ? AND (is_admin = 0 OR is_admin IS NULL)`,
-        [user_id, admin.company_id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Pengguna tidak sah atau sudah admin.' });
-    }
-
-    const [updated]=await pool.query(`UPDATE users SET is_admin = 1 WHERE id = ? AND company_id = ? AND (is_admin=0 OR is_admin IS NULL)`, [user_id,admin.company_id]);
-    if(!updated.affectedRows)return res.status(409).json({success:false,message:'Membership changed. Refresh and retry.'});
-    res.json({ success: true });
+    c=await pool.getConnection();await c.beginTransaction();await lockCompany(c,admin.company_id);
+    const [members]=await c.query("SELECT id,company_id,is_admin,status,email_verified FROM users WHERE company_id=? FOR UPDATE",[admin.company_id]);
+    const actor=members.find(u=>roles.same(u.id,admin.id)),target=members.find(u=>roles.same(u.id,user_id));
+    const primary=await roles.primaryId(c,admin.company_id);
+    if(!roles.eligible(actor)||!roles.eligible(target)||!roles.canChangeRole(actor,target,primary,false))throw memberError(403,'Only the Primary Administrator can promote an active verified company user.');
+    // Capture current effective grants: changing account role must not expand module permission.
+    const permissions=await roles.permissions(c,target,primary);
+    for(const key of roles.MODULES)await c.query('INSERT INTO luqtech_module_permissions(company_id,user_id,module_key,access_level) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE access_level=VALUES(access_level)',[admin.company_id,target.id,key,permissions[key]]);
+    await c.query("UPDATE users SET is_admin='1' WHERE id=? AND company_id=?",[target.id,admin.company_id]);
+    await roles.audit(c,admin.company_id,actor.id,target.id,'administrator_promoted');
+    await c.commit();res.json({success:true});
   } catch (err) {
-    console.error('Error promote-admin:', err);
-    res.status(500).json({ success: false, message: 'Ralat server.' });
-  }
+    if(c)await c.rollback().catch(()=>{});
+    res.status(err.status||500).json({success:false,message:err.status?err.message:'Role change failed.'});
+  } finally {if(c)c.release();}
+
 });
 
 // Ambil maklumat syarikat + info tambahan
@@ -462,4 +460,7 @@ router.get('/org-chart', async (req, res) => {
 });
 
 
-module.exports = router;
+return router;
+}
+module.exports=createCompanyRouter();
+module.exports.createCompanyRouter=createCompanyRouter;

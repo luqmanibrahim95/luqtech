@@ -192,7 +192,7 @@ router.get('/:id', async (req, res) => {
         res.json({
             success: true,
             procedure: rows[0],
-            forms
+            forms: req.modulePermissions?.forms==='none' ? [] : forms
         });
 
     } catch (err) {
@@ -309,7 +309,7 @@ router.get('/detail/:id', async (req, res) => {
         res.json({
             success: true,
             procedure: rows[0],
-            forms
+            forms: req.modulePermissions?.forms==='none' ? [] : forms
         });
 
     } catch (err) {

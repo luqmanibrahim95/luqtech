@@ -1,7 +1,9 @@
 function loadJoinRequestsPanel() {
+  const panel = document.getElementById('mainContent');
   fetch('/api/join-requests')
     .then(res => res.json())
     .then(data => {
+      if (!panel?.isConnected) return;
       if (!data.success) {
         alert(data.message || 'Gagal ambil permintaan.');
         return;
@@ -23,6 +25,7 @@ function loadJoinRequestsPanel() {
 }
 
 function approveRequest(requestId, approve) {
+  const panel = document.getElementById('mainContent');
   fetch('/api/approve-request', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -30,6 +33,7 @@ function approveRequest(requestId, approve) {
   })
     .then(res => res.json())
     .then(data => {
+      if (!panel?.isConnected) return;
       if (data.success) {
         alert('Berjaya!');
         loadJoinRequestsPanel(); // Refresh

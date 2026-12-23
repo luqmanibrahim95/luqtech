@@ -282,6 +282,7 @@
         console.warn('Department labels could not be loaded; chart data remains available.', enrichmentError);
       }
 
+      if (!main.isConnected) return;
       rows = rows.filter(item => item.parent_user_id !== 'NONE');
       state.tree = buildTree(rows);
       state.allNodes = flatten(state.tree);
@@ -289,6 +290,7 @@
       state.zoom = 1;
       render();
     } catch (error) {
+      if (!main.isConnected) return;
       console.error('Gagal ambil carta organisasi:', error);
       main.innerHTML = `
         <section class="org-chart-page">

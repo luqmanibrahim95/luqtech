@@ -22,6 +22,7 @@ function loadDaftarCompanyForm() {
   document.getElementById('registerCompanyForm').addEventListener('submit', function (e) {
     e.preventDefault();
 
+    const statusBox = document.getElementById("registerStatus");
     const formData = new FormData(this);
     const data = Object.fromEntries(formData.entries());
 
@@ -33,7 +34,7 @@ function loadDaftarCompanyForm() {
     })
       .then(res => res.json())
       .then(result => {
-        const statusBox = document.getElementById('registerStatus');
+
 
         if (result.success) {
           statusBox.innerHTML = '✅ Syarikat berjaya didaftarkan!';
@@ -44,7 +45,7 @@ function loadDaftarCompanyForm() {
       })
       .catch(err => {
         console.error('Error daftar syarikat:', err);
-        document.getElementById('registerStatus').innerHTML = '❌ Ralat semasa proses daftar';
+        statusBox.innerHTML = '❌ Ralat semasa proses daftar';
       });
   });
 }

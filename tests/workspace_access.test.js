@@ -4,5 +4,5 @@ const map=new Map([['10',m]]);assert.equal(a.treeVisible(u,m,map),false);assert.
 assert.equal(a.treeVisible(u,{...m,manage_mode:'all'},map),true);
 assert.equal(a.treeVisible({...u,id:2},{...m,access_targets:'[]'},map),true);
 assert.equal(a.treeVisible({...u,id:2},{...m,access_visibility:'hidden'},map),false);
-assert.equal(a.treeVisible({...u,id:2,is_admin:0},{...m,access_targets:'[]'},map),false);
+assert.equal(a.treeVisible({...u,id:2,is_admin:0},{...m,access_targets:'[]'},map),true);assert.equal(a.treeContentManage({...u,id:2,is_admin:0},m,map),true);assert.equal(a.treeManage({...u,id:2,is_admin:0},m,map),false);assert.equal(a.treeContentManage({...u,id:2,is_admin:0,company_id:99},m,map),false);assert.equal(a.treeContentManage({...u,id:3,is_admin:0},m,map),false);
 (async()=>{await assert.rejects(a.management({},u,'company',{manage_mode:'selected',manage_targets:[]}),/at least one/);console.log('5 additional assertions passed')})().catch(e=>{console.error(e);process.exitCode=1});

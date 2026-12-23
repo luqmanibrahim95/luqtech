@@ -7,7 +7,9 @@ function loadSearchCompanyModule() {
 }
 
 function searchCompany() {
-  const query = document.getElementById('searchInput').value;
+  const input = document.getElementById('searchInput');
+  if (!input) return;
+  const query = input.value;
 
   if (query.length < 2) {
     document.getElementById('searchResults').innerHTML = '';
@@ -17,6 +19,7 @@ function searchCompany() {
   fetch(`/api/search-company?q=${encodeURIComponent(query)}`)
     .then(res => res.json())
     .then(data => {
+        if (!input.isConnected || input.value !== query) return;
         let results = '';
         if (data.length > 0) {
             results = data.map(item => `
@@ -41,6 +44,7 @@ function searchCompany() {
         }
     })
     .catch(err => {
+      if (!input.isConnected || input.value !== query) return;
       console.error('Error:', err);
       document.getElementById('searchResults').innerHTML = '<li>Ralat carian</li>';
     });

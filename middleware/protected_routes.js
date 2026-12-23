@@ -19,15 +19,26 @@ function mountProtectedAssets(app,{root,access,docs}){
   for(const dir of ['css','js']){
     app.use('/'+dir,express.static(path.join(root,'public',dir),staticOptions));
   }
-  for(const page of ['index.html','signup.html','verify-email.html','forgot-password.html','reset-password.html']){
+  for(const page of ['signup.html','verify-email.html','forgot-password.html','reset-password.html','terms.html','privacy.html']){
     app.get('/'+page,(_req,res)=>res.sendFile(path.join(root,'public',page)));
   }
   app.get('/dashboard.html',(req,res)=>{
     res.set('Cache-Control','private, no-store');
-    if(!req.user?.id)return res.redirect('/');
+    if(!req.user?.id){
+      // Keep a Stripe return recoverable after reauthentication, without accepting arbitrary redirect URLs.
+      const q=new URLSearchParams();
+      if(req.query.page==='billing')q.set('page','billing');
+      if(['success','cancelled'].includes(req.query.checkout))q.set('checkout',req.query.checkout);
+      if(q.get('checkout')==='success' && typeof req.query.session_id==='string' && /^cs_(test|live)_[A-Za-z0-9]{1,140}$/.test(req.query.session_id))q.set('session_id',req.query.session_id);
+      return res.redirect(q.size?'/?returnTo='+encodeURIComponent('/dashboard.html?'+q.toString()):'/');
+    }
     return res.sendFile(path.join(root,'public','dashboard.html'));
   });
-  app.get('/',(_req,res)=>res.sendFile(path.join(root,'public','index.html')));
+  const loginPage=(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    return res.sendFile(path.join(root,'public','index.html'));
+  };
+  app.get(['/','/index.html'],loginPage);
 }
 function mountDocumentGuards(app,docs){
   app.use('/api/procedures',docs.procedure);
