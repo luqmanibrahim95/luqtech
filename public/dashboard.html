@@ -6,7 +6,7 @@
   <title>Dashboard</title>
   <link rel="stylesheet" href="css/system.css">
   <link rel="stylesheet" href="css/dashboard_style.css">
-  <link rel="stylesheet" href="css/dashboard_v2.css">
+  <link rel="stylesheet" href="css/dashboard_v2.css?v=workspace-quick-download-layout-1">
   <link rel="stylesheet" href="css/planning.css?v=3">
   <link rel="stylesheet" href="css/profile.css?v=2">
   <link rel="stylesheet" href="css/company_members.css?v=1">
@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="css/org_chart.css?v=2">
   <link rel="stylesheet" href="css/department.css?v=2">
   <link rel="stylesheet" href="css/company_centre.css?v=1">
-  <link rel="stylesheet" href="css/workspace_targets.css?v=52">
+  <link rel="stylesheet" href="css/workspace_targets.css?v=53">
   <link rel="stylesheet" href="css/stripe_billing.css?v=1">
   <link rel="stylesheet" href="css/subscription_access.css?v=1">
   <link rel="stylesheet" href="/css/session.css?v=1">
@@ -102,6 +102,36 @@
     </main>
   </div>
 
+  <aside class="workspace-upload-panel" id="workspaceUploadPanel" aria-label="Workspace upload progress" hidden>
+    <div class="workspace-upload-panel-head">
+      <strong id="workspaceUploadTitle">Uploading files &amp; folders</strong>
+      <button type="button" id="workspaceUploadDismiss" aria-label="Dismiss upload summary" hidden>×</button>
+    </div>
+    <progress id="workspaceUploadProgress" aria-label="Confirmed upload items" hidden></progress>
+    <div id="workspaceUploadCount" class="workspace-upload-count" hidden></div>
+    <div class="workspace-upload-status" id="workspaceUploadStatus" role="status" aria-live="polite"></div>
+  </aside>
+
+  <aside class="workspace-upload-panel" id="workspaceDeletePanel" aria-label="Workspace deletion progress" hidden>
+    <div class="workspace-upload-panel-head">
+      <strong id="workspaceDeleteTitle">Deleting selected items</strong>
+      <button type="button" id="workspaceDeleteDismiss" aria-label="Dismiss deletion summary" hidden>×</button>
+    </div>
+    <progress aria-label="Confirmed deleted entries"></progress>
+    <div id="workspaceDeleteCount" class="workspace-upload-count"></div>
+    <div class="workspace-upload-status" id="workspaceDeleteStatus" role="status" aria-live="polite"></div>
+  </aside>
+
+  <aside class="workspace-upload-panel workspace-download-panel" id="workspaceDownloadPanel" aria-label="Workspace download progress" hidden>
+    <div class="workspace-upload-panel-head">
+      <strong id="workspaceDownloadTitle">Preparing ZIP download</strong>
+      <button type="button" id="workspaceDownloadCancel" aria-label="Cancel download">Cancel</button>
+      <button type="button" id="workspaceDownloadDismiss" aria-label="Dismiss download summary" hidden>×</button>
+    </div>
+    <progress aria-label="ZIP transfer progress"></progress>
+    <div class="workspace-upload-status" id="workspaceDownloadStatus" role="status" aria-live="polite"></div>
+  </aside>
+
   <div class="custom-menu-backdrop" id="customMenuBackdrop" hidden>
     <section class="custom-menu-modal" role="dialog" aria-modal="true" aria-labelledby="customMenuTitle">
       <div class="custom-menu-modal-head">
@@ -122,7 +152,15 @@
               <label>Ikon<select name="menu_icon"><option value="folder">📁 Folder</option><option value="briefcase">💼 Briefcase</option><option value="file-text">📄 Dokumen</option><option value="wrench">🔧 Engineering</option><option value="globe">🌐 Website</option><option value="book">📚 Buku</option><option value="layers">▤ Projek</option></select></label>
             </div>
             <label>Jenis pemilikan<select name="menu_scope" id="customMenuScope"><option value="personal">Personal – Saya sahaja</option></select></label>
-            <label id="customMenuParentWrap">Letak di dalam folder (optional)<select name="parent_id" id="customMenuParent"><option value="">Sidebar utama</option></select></label>
+            <div id="customMenuParentWrap" class="workspace-parent-field">
+              <label id="customMenuParentLabel" for="customMenuParentButton">Letak di dalam folder (optional)</label>
+              <input type="hidden" name="parent_id" id="customMenuParent" value="">
+              <button type="button" id="customMenuParentButton" class="workspace-parent-button" aria-haspopup="dialog" aria-labelledby="customMenuParentLabel customMenuParentText">
+                <span id="customMenuParentText">Workspace (Root Level — No Parent Folder)</span><span class="workspace-parent-chevron" aria-hidden="true">⌄</span>
+              </button>
+            </div>
+            <p id="workspaceMoveHint" class="custom-menu-hint" hidden>Choose a new parent or Workspace root. Saving a move updates the location only; save other settings separately.</p>
+            <p id="workspaceDelegatedHint" class="custom-menu-hint" hidden>New company folders inherit the parent permissions. Only authorised administrators can change folder permissions.</p>
             <label id="customMenuUrlWrap" hidden>URL / pautan destinasi<input name="target_url" type="url" placeholder="https://example.com" /></label>
           </section>
           <section id="workspaceEditVisibility" class="workspace-edit-panel" role="tabpanel" aria-labelledby="workspaceEditVisibilityTab" data-workspace-edit-panel="visibility" hidden>
@@ -162,7 +200,8 @@
 
   <!-- ✅ Script Section Dipindah ke Bawah -->
   <script src="js/session_monitor.js?v=1"></script>
-  <script src="js/dashboard.js?v=workspace-3"></script>
+  <script src="js/workspace_folder_picker.js?v=1"></script>
+  <script src="js/dashboard.js?v=workspace-quick-download-layout-1"></script>
   <script src="js/access_management.js?v=2"></script>
   <script src="js/stripe_billing.js?v=billing-mode-42b"></script>
   <script src="js/search_company.js"></script>

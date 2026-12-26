@@ -1,8 +1,9 @@
 const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
 const admin=u=>Number(u.is_admin)===1;
 const manage=(u,m)=>m.menu_scope==='company'?admin(u)&&same(u.company_id,m.company_id)&&(m.manage_mode!=='selected'||managerIds(m).includes(String(u.id))):m.menu_scope==='personal'&&same(u.id,m.user_id);
-// Selected non-administrators may manage folder CONTENT only. Configuration,
- // ownership transfer, visibility and deletion of folders still require treeManage.
+// Selected non-administrators may manage folder content, create inherited
+// subfolders, rename/change folder icon and delete empty company folders.
+// Configuration, ownership transfer and visibility still require treeManage.
 function contentGrant(u,m){return manage(u,m)||(m?.menu_scope==='company'&&same(u.company_id,m.company_id)&&m.manage_mode==='selected'&&managerIds(m).includes(String(u.id)))}
 function targets(m){try{return JSON.parse(m.access_targets||'[]').map(String)}catch{return []}}
 async function context(db,u){const [r]=await db.query('SELECT department_id FROM org_chart WHERE user_id=? AND company_id=?',[u.id,u.company_id]);return {...u,departments:r.map(x=>String(x.department_id))}}

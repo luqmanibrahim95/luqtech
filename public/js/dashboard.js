@@ -122,6 +122,8 @@
   const customParent = document.getElementById('customMenuParent');
   const customUrlWrap = document.getElementById('customMenuUrlWrap');
   const customParentWrap = document.getElementById('customMenuParentWrap');
+  const customParentButton=document.getElementById('customMenuParentButton');
+  const customParentText=document.getElementById('customMenuParentText');
   const customMessage = document.getElementById('customMenuMessage');
   const customTitle = document.getElementById('customMenuTitle');
   const customSaveButton = customForm?.querySelector('.custom-menu-save');
@@ -184,14 +186,19 @@
   }
   function applyAccessState(state, autoMenus=true){
     const wasSetup=setupMode();
+    const wasWritable=!['setup','read_only'].includes(accessState.mode);
     if(JSON.stringify(accessState)===JSON.stringify(state) && document.body.dataset.accessMode) return;
     accessState=state;
+    if(setupMode())workspaceDownloadController?.abort();
+    closeWorkspaceContextMenu();
+    workspaceSelectionRefresh?.();
     document.body.dataset.accessMode=state.enabled?state.mode:'off';
     showAccessNotice();
     syncModuleVisibility();
     setWorkspaceSectionVisibility();
     if(setupMode()){customMenus=[];document.getElementById('customNavItems')?.replaceChildren();}
     else if(autoMenus&&wasSetup&&currentUser)loadCustomMenus().catch(console.warn);
+    else if(customMenus.length&&wasWritable!==!['setup','read_only'].includes(accessState.mode))renderCustomMenus();
   }
   function setWorkspaceSectionVisibility(){
     const section=document.querySelector('.workspace-sidebar-section');
@@ -225,6 +232,75 @@
   let editingMenuId = null;
 
   let managedMenus=[], accessDirectory={members:[],departments:[]}, editingRecord=null;
+  let creationParent=null, editingContentOnly=false, movingFolder=false;
+  let parentIndex=null, activeFolderPicker=null, parentDisplayFallback='';
+  // Keep the original form field (parent_id) for create/update/move payloads.
+  function setParentValue(value){
+    customParent.value=value==null?'':String(value);
+    const label=customParent.value
+      ?parentIndex?.browse.get(customParent.value)?.path||parentDisplayFallback||'Current parent folder'
+      :parentIndex?.rootAllowed===false?'Pilih folder induk':window.LuqtechFolderPicker.ROOT;
+    customParentText.textContent=label;
+    customParentButton.title=label;
+  }
+  function setParentDisabled(disabled){
+    customParent.disabled=disabled;
+    customParentButton.disabled=disabled;
+  }
+  function closeFolderPicker(){
+    activeFolderPicker?.close();
+    activeFolderPicker=null;
+  }
+  customParentButton.addEventListener('click',()=>{
+    if(!parentIndex||customParent.disabled||!canWriteWorkspace())return;
+    closeFolderPicker();
+    activeFolderPicker=window.LuqtechFolderPicker.open({
+      index:parentIndex,selected:customParent.value,trigger:customParentButton,
+      onSelect(id){
+        // Ignore a stale selection if settings were closed or changed meanwhile.
+        if(customBackdrop.hidden||customParent.disabled||!canWriteWorkspace())return;
+        if(!(id===''?parentIndex.rootAllowed:parentIndex.eligible.has(id)))return;
+        setParentValue(id);
+        customParent.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    });
+  });
+  const canChooseMove=()=>Boolean(editingMenuId&&editingRecord?.menu_type==='folder'&&!editingContentOnly&&
+    customScope.value===editingRecord.menu_scope);
+  const parentValue=record=>record?.parent_id==null?'':String(record.parent_id);
+  const movePending=()=>canChooseMove()&&customParent.value!==parentValue(editingRecord);
+  function syncMoveControls(){
+    document.getElementById('workspaceMoveHint').hidden=!canChooseMove();
+    if(customSaveButton)customSaveButton.textContent=movePending()?'Pindahkan Folder':editingMenuId?'Simpan Perubahan':'Simpan Menu';
+  }
+  function isDescendantOrSelf(menu,id){
+    const map=new Map([...managedMenus,...customMenus].map(m=>[String(m.id),m]));
+    const seen=new Set();
+    for(let current=menu;current;current=map.get(String(current.parent_id))){
+      const key=String(current.id);
+      if(key===String(id)||seen.has(key))return true;
+      seen.add(key);
+      if(current.parent_id==null)return false;
+    }
+    return true; // broken or inaccessible ancestry is not a valid destination
+  }
+  const isCompanyAdmin=()=>Boolean(currentUser?.company_id&&Number(currentUser.is_admin)===1);
+  const delegatedCreation=()=>editingMenuId===null&&customScope.value==='company'&&!isCompanyAdmin();
+  const canEditContentFolder=menu=>Boolean(!isCompanyAdmin()&&menu?.menu_scope==='company'&&menu.menu_type==='folder'&&menu.can_manage_content===true);
+  const canWriteWorkspace=()=>!['setup','read_only'].includes(accessState.mode);
+  function syncCreationScopes(){
+    const selected=customScope.value;
+    const allowCompany=isCompanyAdmin()||editingContentOnly||(!editingMenuId&&currentUser?.company_id&&customMenus.some(m=>
+      m.menu_scope==='company'&&m.menu_type==='folder'&&m.can_manage_content===true));
+    const option=customScope.querySelector('option[value="company"]');
+    if(allowCompany&&!option){
+      const companyOption=document.createElement('option');
+      companyOption.value='company';
+      companyOption.textContent='Company – Milik syarikat';
+      customScope.appendChild(companyOption);
+    }else if(!allowCompany&&option)option.remove();
+    customScope.value=allowCompany&&selected==='company'?'company':'personal';
+  }
   const visibility=document.getElementById('workspaceVisibility');
   const targetBox=document.getElementById('workspaceTargets');
   const managerMode=document.getElementById('workspaceManageMode'), managerBox=document.getElementById('workspaceManagers');
@@ -233,7 +309,7 @@
   const workspaceEditPanels=Array.from(customForm.querySelectorAll('[data-workspace-edit-panel]'));
   let workspaceEditOpener=null;
   function setWorkspaceEditTab(key,focusTab=false){
-    const selected=workspaceEditTabs.find(b=>b.dataset.workspaceEditTab===key)||workspaceEditTabs[0];
+    const selected=workspaceEditTabs.find(b=>!b.hidden&&b.dataset.workspaceEditTab===key)||workspaceEditTabs[0];
     for(const b of workspaceEditTabs){
       b.setAttribute('aria-selected',String(b===selected));
       b.tabIndex=b===selected?0:-1;
@@ -245,11 +321,12 @@
   for(const b of workspaceEditTabs){
     b.addEventListener('click',()=>setWorkspaceEditTab(b.dataset.workspaceEditTab));
     b.addEventListener('keydown',e=>{
-      const i=workspaceEditTabs.indexOf(b);
-      const next=e.key==='ArrowRight'?(i+1)%workspaceEditTabs.length:
-        e.key==='ArrowLeft'?(i+workspaceEditTabs.length-1)%workspaceEditTabs.length:
-        e.key==='Home'?0:e.key==='End'?workspaceEditTabs.length-1:-1;
-      if(next!==-1){e.preventDefault();setWorkspaceEditTab(workspaceEditTabs[next].dataset.workspaceEditTab,true);}
+      const tabs=workspaceEditTabs.filter(tab=>!tab.hidden);
+      const i=tabs.indexOf(b);
+      const next=e.key==='ArrowRight'?(i+1)%tabs.length:
+        e.key==='ArrowLeft'?(i+tabs.length-1)%tabs.length:
+        e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;
+      if(next!==-1){e.preventDefault();setWorkspaceEditTab(tabs[next].dataset.workspaceEditTab,true);}
     });
   }
   document.getElementById('workspaceEditGoVisibility').addEventListener('click',()=>setWorkspaceEditTab('visibility',true));
@@ -262,7 +339,8 @@
   function syncInheritance(){
     const eligible=customScope.value==='company'&&Boolean(editingMenuId?editingRecord?.parent_id:customParent.value);
     document.getElementById('workspaceInheritanceWrap').hidden=!eligible;
-    if(!eligible)permissionMode.value='custom';
+    if(delegatedCreation())permissionMode.value='inherit';
+    else if(!eligible)permissionMode.value='custom';
     const inherited=permissionMode.value==='inherit';
     document.getElementById('workspaceInheritanceHint').hidden=!inherited;
     document.getElementById('workspaceCustomPolicy').hidden=inherited;
@@ -274,6 +352,7 @@
   customParent.addEventListener('change',()=>{
     if(!editingMenuId)permissionMode.value=customScope.value==='company'&&customParent.value?'inherit':'custom';
     syncInheritance();
+    syncMoveControls();
   });
   customScope.addEventListener('change',syncInheritance);
   function managerEntries(){return accessDirectory.members||[];}
@@ -355,25 +434,44 @@
   }
   visibility.addEventListener('change', () => renderTargets());
   customScope.addEventListener('change', () => renderTargets());
-  async function showCustomModal(menu = null, onSave = null, initialTab = 'general') {
+  async function showCustomModal(menu = null, onSave = null, initialTab = 'general', parentFolder = null) {
     const panel = mainContent;
     const opener=document.activeElement;
-    try{await getManageData();}catch(e){if(panel.isConnected)alert(e.message);return;}
-    if(!panel.isConnected)return;
-    if(menu){
-      menu=managedMenus.find(m=>String(m.id)===String(menu.id));
-      if(!menu){alert('Folder settings access changed. Reload and try again.');return;}
+    if(!canWriteWorkspace())return;
+    try{await Promise.all([getManageData(),loadCustomMenus(()=>panel.isConnected)]);}catch(e){if(panel.isConnected)alert(e.message);return;}
+    if(!panel.isConnected||!canWriteWorkspace())return;
+    if(parentFolder){
+      parentFolder=customMenus.find(m=>String(m.id)===String(parentFolder.id)&&m.menu_type==='folder'&&m.can_manage_content===true);
+      if(!parentFolder){alert('Manage permission required for this folder.');return;}
     }
+    let contentOnly=false;
+    if(menu){
+      const id=String(menu.id);
+      const configured=managedMenus.find(m=>String(m.id)===id);
+      const visible=customMenus.find(m=>String(m.id)===id);
+      if(configured)menu=configured;
+      else if(initialTab==='general'&&canEditContentFolder(visible)){
+        menu=visible;contentOnly=true;
+      }else{alert('Folder access changed. Reload and try again.');return;}
+    }
+    editingContentOnly=contentOnly;
     editingRecord=menu;
+    creationParent=parentFolder;
     afterFolderSave=onSave;
     workspaceEditOpener=opener;
 
     if (!customBackdrop || !customForm) return;
     editingMenuId = menu ? Number(menu.id) : null;
     customForm.reset();
+    // Hidden inputs reflect their value attribute; reset the parent explicitly.
+    customParent.value='';
+    syncCreationScopes();
     customMessage.textContent = '';
-    customTitle.textContent = menu ? (menu.menu_type==='folder'?'Folder Settings':menu.menu_type==='link'?'Link Settings':'Menu Settings') : 'Add Custom Menu';
-    document.getElementById('customMenuSubtitle').textContent=menu?menu.menu_name:'Create a folder or link in your workspace.';
+    const editingFolder=menu?.menu_type==='folder';
+    customTitle.textContent = editingFolder ? `${menu.menu_name} Properties` : menu ? (menu.menu_type==='link'?'Link Settings':'Menu Settings') : parentFolder?'New Folder':'Add Custom Menu';
+    const subtitle=document.getElementById('customMenuSubtitle');
+    subtitle.hidden=editingFolder;
+    subtitle.textContent=editingFolder?'':menu?menu.menu_name:parentFolder?'Create a subfolder in '+parentFolder.menu_name:'Create a folder or link in your workspace.';
     if (customSaveButton) customSaveButton.textContent = menu ? 'Simpan Perubahan' : 'Simpan Menu';
 
     if (menu) {
@@ -382,26 +480,20 @@
       customForm.elements.menu_icon.value = menu.menu_icon || 'folder';
       customForm.elements.menu_scope.value = menu.menu_scope || 'personal';
       if (customForm.elements.target_url) customForm.elements.target_url.value = menu.target_url || '';
+    } else if(parentFolder) {
+      customScope.value=parentFolder.menu_scope;
+      customType.value='folder';
     }
 
     updateCustomForm();
-    if (menu) {
-      customForm.elements.menu_scope.value = menu.menu_scope;
-      customForm.elements.menu_type.value = menu.menu_type;
-      customForm.elements.target_url.value = menu.target_url || '';
-      customForm.elements.menu_scope.disabled = false;
-      customForm.elements.menu_type.disabled = true;
-    } else {
-      customForm.elements.menu_scope.disabled = false;
-      customForm.elements.menu_type.disabled = false;
-    }
     managerMode.value=menu?.manage_mode||'all';managerBox.replaceChildren();targetBox.replaceChildren();targetBox.refreshSelection=null;
     visibility.value=menu?.access_visibility||'all';let values=[];try{values=JSON.parse(menu?.access_targets||'[]')}catch(e){}
     managerMode.value=menu?.manage_mode||'all';let managers=[];try{managers=JSON.parse(menu?.manage_targets||'[]')}catch{}renderManagers(managers);renderTargets(values);
     // Refresh after assigning the final type and scope (also handles hidden parent folders).
     updateCustomForm();
-    customParent.value=menu?.parent_id||'';customParent.disabled=!!menu;
-    permissionMode.value=menu?.permission_mode||'custom';syncInheritance();
+    if(menu)setParentValue(menu.parent_id);
+    else if(parentFolder)setParentValue(parentFolder.id);
+    permissionMode.value=menu?.permission_mode||(customScope.value==='company'&&customParent.value?'inherit':'custom');syncInheritance();syncMoveControls();
     customBackdrop.hidden = false;
     setWorkspaceEditTab(initialTab);
     if(initialTab==='general')customForm.querySelector('[name="menu_name"]')?.focus();
@@ -410,52 +502,63 @@
 
   window.openWorkspacePermissionsEditor=(id,onSave)=>showCustomModal({id},onSave,'visibility');
   function hideCustomModal() {
+    closeFolderPicker();
     afterFolderSave=null;
     const wasOpen=customBackdrop&&!customBackdrop.hidden;
     if (customBackdrop) customBackdrop.hidden = true;
     if(wasOpen&&workspaceEditOpener?.isConnected&&workspaceEditOpener.getClientRects().length)workspaceEditOpener.focus({preventScroll:true});
     workspaceEditOpener=null;
     editingMenuId = null;
-    customParent.disabled=false;
+    editingContentOnly=false;
+    creationParent=null;
+    setParentDisabled(false);
     if (customForm?.elements.menu_scope) customForm.elements.menu_scope.disabled = false;
     if (customForm?.elements.menu_type) customForm.elements.menu_type.disabled = false;
   }
 
   function updateCustomForm() {
-    const isLink = customType?.value === 'link';
+    if (!customParent || !customScope) return;
+    syncCreationScopes();
+    const delegated=delegatedCreation();
+    if(delegated||creationParent)customType.value='folder';
+    customType.disabled=Boolean(editingMenuId||delegated||creationParent);
+    customScope.disabled=Boolean(creationParent||editingContentOnly);
+    const isLink = customType.value === 'link';
     if (customUrlWrap) {
       customUrlWrap.hidden = !isLink;
       customUrlWrap.querySelector('input').disabled=!isLink;
     }
-    if (!customParent || !customScope) return;
 
-    const parentOptions = customMenus.filter(menu =>
-      menu.menu_type === 'folder' && menu.menu_scope === customScope.value &&
-      Number(menu.id) !== Number(editingMenuId)
-    );
+    // Search/browse a pre-indexed permitted folder tree rather than creating a
+    // native dropdown with every folder. Read-only ancestors may be browsed to
+    // reach authorised descendants, but cannot be selected.
+    closeFolderPicker();
     const previousParent=customParent.value;
-    customParent.replaceChildren();
-    const rootOption = document.createElement('option');
-    rootOption.value = '';
-    rootOption.textContent = 'Sidebar utama';
-    customParent.appendChild(rootOption);
-    parentOptions.forEach(menu => {
-      const option = document.createElement('option');
-      option.value = menu.id;
-      option.textContent = menu.menu_name;
-      customParent.appendChild(option);
+    parentIndex=window.LuqtechFolderPicker.buildIndex(customMenus,{
+      scope:customScope.value,excludeId:editingMenuId,delegated
     });
-    const existingParent=editingMenuId?editingRecord?.parent_id:null;
-    if(existingParent!=null&&!parentOptions.some(p=>String(p.id)===String(existingParent))){
-      const option=document.createElement('option');
-      option.value=existingParent;
-      option.textContent=managedMenus.find(m=>String(m.id)===String(existingParent))?.menu_name||'Current parent folder';
-      customParent.appendChild(option);
-    }
-    customParent.value=existingParent??previousParent;
-    if(!customParent.value)customParent.value='';
-    if (customParentWrap) customParentWrap.hidden = !editingMenuId&&parentOptions.length === 0;
+    const existingParent=editingMenuId?parentValue(editingRecord):null;
+    const currentParent=existingParent
+      ?customMenus.find(m=>String(m.id)===existingParent)||managedMenus.find(m=>String(m.id)===existingParent)
+      :creationParent;
+    parentDisplayFallback=currentParent?.menu_name||'Current parent folder';
+    const selected=editingMenuId?existingParent:
+      creationParent?String(creationParent.id):parentIndex.eligible.has(previousParent)?previousParent:'';
+    setParentValue(selected);
+    setParentDisabled(Boolean(creationParent||(editingMenuId&&!canChooseMove())||movingFolder));
+    if(customParentWrap)customParentWrap.hidden=!editingMenuId&&!delegated&&!creationParent&&parentIndex.eligible.size===0;
+
+    // Content managers may edit folder metadata, never the permission policy.
+    const limited=delegated||editingContentOnly;
+    for(const tab of workspaceEditTabs)tab.hidden=limited&&tab.dataset.workspaceEditTab!=='general';
+    const hint=document.getElementById('workspaceDelegatedHint');
+    hint.hidden=!limited;
+    hint.textContent=editingContentOnly
+      ?'You can edit the folder name and icon. Ownership, location and permissions cannot be changed.'
+      :'New company folders inherit the parent permissions. Only authorised administrators can change folder permissions.';
+    if(limited)setWorkspaceEditTab('general');
     syncInheritance();
+    syncMoveControls();
   }
 
   let menuRequestId=0;
@@ -468,6 +571,7 @@
     const nextMenus = data.menus || [];
     if(onlyIfChanged && JSON.stringify(nextMenus)===JSON.stringify(customMenus))return;
     customMenus = nextMenus;
+    workspaceSelectionRefresh?.();
     renderCustomMenus();
     updateCustomForm();
   }
@@ -482,12 +586,12 @@
     const style = document.createElement('style');
     style.id = 'luqtech-drag-drop-styles';
     style.textContent = `
-      .workspace-entry-row[draggable="true"], .custom-menu-item[draggable="true"] { cursor: grab; }
+      .custom-menu-item[draggable="true"] { cursor: grab; }
       .workspace-entry-row.is-dragging, .custom-menu-item.is-dragging { opacity: .42; }
       .workspace-entry-row.is-drop-target, .custom-menu-item.is-drop-target > .custom-menu-row {
         outline: 2px dashed #31558f; outline-offset: -2px; background: #eaf1ff !important; border-radius: 9px;
       }
-      .workspace-entry-row[draggable="true"]:active, .custom-menu-item[draggable="true"]:active { cursor: grabbing; }
+      .custom-menu-item[draggable="true"]:active { cursor: grabbing; }
       .workspace-drag-hint { color: #718096; font-size: 12px; margin: 8px 0 0; }
     `;
     document.head.appendChild(style);
@@ -500,6 +604,38 @@
     } catch (_) { return null; }
   }
 
+  async function requestFolderMove(folder,destinationId,fromSettings=false){
+    if(!canWriteWorkspace()||!folder)return false;
+    if(parentValue(folder)===(destinationId==null?'':String(destinationId)))return false;
+    const destination=destinationId==null?null:customMenus.find(m=>String(m.id)===String(destinationId));
+    if(destinationId!==null&&(!destination||destination.menu_scope!==folder.menu_scope||destination.can_manage!==true||
+      isDescendantOrSelf(destination,folder.id)))throw Error('Folder destinasi tidak sah atau tiada kebenaran.');
+    const place=destination?getWorkspacePath(destination).map(m=>m.menu_name).join(' / '):'Workspace (Root Level)';
+    const accessWarning=folder.menu_scope==='company'
+      ? '\n\nVisibility and management access may change for this folder and its subfolders. An inherited folder moved to root keeps its current inherited policy as custom permissions.' : '';
+    const settingsWarning=fromSettings?'\n\nOnly the location will be saved. Other unsaved settings will not be saved.':'';
+    if(!window.confirm('Pindahkan "'+folder.menu_name+'" ke '+place+'?\n\nAll existing files, notes and subfolders are retained.'+accessWarning+settingsWarning))return false;
+    const response=await fetch('/api/sidebar/move/'+Number(folder.id),{
+      method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({parent_id:destinationId,expected_parent_id:folder.parent_id??null,confirm_move:true})
+    });
+    const result=await response.json();
+    if(!response.ok||!result.success)throw Error(result.message||'Pemindahan folder gagal.');
+    return true;
+  }
+
+  async function refreshAfterFolderMove(destinationId){
+    await loadCustomMenus();
+    if(destinationId!=null){
+      const wrapper=document.querySelector('.custom-menu-item[data-menu-id="'+Number(destinationId)+'"]');
+      if(wrapper){wrapper.classList.add('is-open');wrapper.querySelector(':scope > .custom-menu-row .custom-menu-chevron-btn')?.setAttribute('aria-expanded','true');saveExpandedFolders();}
+    }
+    if(activeWorkspaceFolderId){
+      if(customMenus.some(m=>String(m.id)===String(activeWorkspaceFolderId)))await loadWorkspaceFolder(activeWorkspaceFolderId);
+      else {activeWorkspaceFolderId=null;mainContent.textContent='Folder is no longer visible.';}
+    }
+  }
+
   async function performWorkspaceMove(payload, destinationFolderId) {
     if (!payload || !destinationFolderId) return;
     const destinationId = Number(destinationFolderId);
@@ -509,13 +645,18 @@
       return;
     }
     try {
-      const isFolder = payload.type === 'folder';
-      const response = await fetch(isFolder
-        ? `/api/sidebar/move/${Number(payload.id)}`
-        : `/api/workspace/items/${Number(payload.id)}/move`, {
+      if(payload.type==='folder'){
+        const folder=customMenus.find(m=>String(m.id)===String(payload.id));
+        if(await requestFolderMove(folder,destinationId)){
+          await refreshAfterFolderMove(destinationId);
+          setWorkspaceStatus('Folder berjaya dipindahkan.');
+        }
+        return;
+      }
+      const response = await fetch('/api/workspace/items/'+Number(payload.id)+'/move', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isFolder ? { parent_id: destinationId } : { menu_id: destinationId })
+        body: JSON.stringify({ menu_id: destinationId })
       });
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.message || 'Pemindahan gagal.');
@@ -614,6 +755,401 @@
   window.luqRouteSignal = () => routeLifetime.signal;
   let folderRequest = 0;
   let activeWorkspaceFolderId = null;
+  let workspaceUploadBusy = false;
+  let workspaceDeleteBusy = false;
+  let workspaceDownloadController = null;
+  let workspaceSelectionRefresh = null;
+
+  // Background context menu: only an open Workspace folder can own this menu.
+  // Quick folder creation uses the existing checked sidebar API; other actions use the toolbar.
+  let workspaceContextMenu = null;
+  let workspaceFolderClipboard = null;
+  let workspacePasteBusy = false;
+  function closeWorkspaceContextMenu() {
+    workspaceContextMenu?.remove();
+    workspaceContextMenu = null;
+  }
+
+  function showWorkspaceContextMenu(event, page, folderId, canManage, onNewFolder, onPaste) {
+    if (workspaceContextMenu?.contains(event.target)) { event.preventDefault(); return; }
+    closeWorkspaceContextMenu();
+    if (event.defaultPrevented || !page.isConnected || folderId !== activeWorkspaceFolderId || setupMode()) return;
+    if (!(event.target instanceof Element) || event.target.closest(
+      '.workspace-entry-row, .workspace-toolbar, .workspace-search-wrap, .workspace-sort-wrap, button, a, input, select, textarea, label, [contenteditable]'
+    )) return;
+    if (window.getSelection()?.toString()) return; // Keep the browser's text-selection menu.
+    event.preventDefault();
+
+    const writable = () => canManage && !['setup','read_only'].includes(accessState.mode);
+    const menu = document.createElement('div');
+    menu.className = 'workspace-background-menu';
+    menu.innerHTML = `
+      <div class="workspace-context-panel" role="group" aria-label="Workspace actions">
+        ${writable() ? '<button type="button" data-context-action="new" aria-expanded="false" aria-controls="workspaceContextNew"><span aria-hidden="true">＋</span>New<span class="workspace-context-arrow" aria-hidden="true">›</span></button>' : ''}
+        ${writable() && onPaste ? '<button type="button" data-context-action="paste"><span aria-hidden="true">▣</span>Paste</button>' : ''}
+        <button type="button" data-context-action="refresh"><span aria-hidden="true">↻</span>Refresh</button>
+      </div>
+      ${writable() ? `<div class="workspace-context-panel workspace-context-submenu" id="workspaceContextNew" role="group" aria-label="New" hidden>
+        <button type="button" data-context-action="folder"><span aria-hidden="true">📁</span>Folder</button>
+        <button type="button" data-context-action="note"><span aria-hidden="true">📝</span>Note</button>
+        <button type="button" data-context-action="upload"><span aria-hidden="true">↑</span>Upload</button>
+      </div>` : ''}
+    `;
+    page.appendChild(menu);
+    workspaceContextMenu = menu;
+    const root = menu.querySelector('.workspace-context-panel');
+    const submenu = menu.querySelector('.workspace-context-submenu');
+    const newButton = menu.querySelector('[data-context-action="new"]');
+    const refreshButton = menu.querySelector('[data-context-action="refresh"]');
+    const margin = 8;
+    const clamp = (value, size, limit) => Math.max(margin, Math.min(value, limit - size - margin));
+    const position = (element, x, y) => {
+      element.style.left = clamp(x, element.offsetWidth, window.innerWidth) + 'px';
+      element.style.top = clamp(y, element.offsetHeight, window.innerHeight) + 'px';
+    };
+    position(root, event.clientX, event.clientY);
+
+    function hideSubmenu() {
+      if (!submenu) return;
+      submenu.hidden = true;
+      newButton.setAttribute('aria-expanded', 'false');
+    }
+    function showSubmenu(focus = false) {
+      if (!submenu || !writable()) return;
+      submenu.hidden = false;
+      newButton.setAttribute('aria-expanded', 'true');
+      const rect = root.getBoundingClientRect();
+      const width = submenu.offsetWidth;
+      const right = rect.right + width + margin <= window.innerWidth;
+      const left = rect.left - width >= margin;
+      // Open flush against the parent so the pointer can cross without a gap.
+      // On very narrow screens, put the submenu below/above instead.
+      const x = right ? rect.right : left ? rect.left - width : rect.left;
+      const y = right || left ? rect.top : rect.bottom + submenu.offsetHeight + margin <= window.innerHeight
+        ? rect.bottom : rect.top - submenu.offsetHeight;
+      position(submenu, x, y);
+      if (focus) submenu.querySelector('button')?.focus({preventScroll:true});
+    }
+    newButton?.addEventListener('mouseenter', () => showSubmenu());
+    refreshButton.addEventListener('mouseenter', hideSubmenu);
+    menu.addEventListener('click', e => {
+      const action = e.target.closest('[data-context-action]')?.dataset.contextAction;
+      if (!action) return;
+      if (action === 'new') { showSubmenu(true); return; }
+      const current = page.isConnected && folderId === activeWorkspaceFolderId && !setupMode();
+      closeWorkspaceContextMenu();
+      if (!current) return;
+      if (action === 'refresh') { loadWorkspaceFolder(folderId); return; }
+      if (!writable()) return;
+      if (action === 'folder') { onNewFolder?.(); return; }
+      if (action === 'paste') { onPaste?.(); return; }
+      const buttonId = {note:'workspaceNewNoteBtn', upload:'workspaceUploadBtn'}[action];
+      const button = buttonId && page.querySelector('#' + buttonId);
+      if (button && !button.disabled && !button.closest('[hidden]')) {
+        button.focus({preventScroll:true});
+        button.click();
+      }
+    });
+    menu.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' && e.target === newButton) {
+        e.preventDefault(); showSubmenu(true);
+      } else if (e.key === 'ArrowLeft' && submenu?.contains(e.target)) {
+        e.preventDefault(); hideSubmenu(); newButton.focus({preventScroll:true});
+      } else if (['ArrowDown','ArrowUp'].includes(e.key)) {
+        e.preventDefault();
+        const buttons = Array.from(e.target.closest('.workspace-context-panel').querySelectorAll('button'));
+        const index = buttons.indexOf(e.target);
+        buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length].focus({preventScroll:true});
+      }
+    });
+    (newButton || refreshButton).focus({preventScroll:true});
+  }
+
+  document.addEventListener('pointerdown', event => {
+    if (workspaceContextMenu && !workspaceContextMenu.contains(event.target)) closeWorkspaceContextMenu();
+  });
+  document.addEventListener('keydown', event => {
+    if (workspaceContextMenu?.isConnected && event.key === 'Escape') {
+      event.preventDefault();
+      closeWorkspaceContextMenu();
+    }
+  });
+  document.addEventListener('scroll', event => {
+    if (!workspaceContextMenu?.contains(event.target)) closeWorkspaceContextMenu();
+  }, true);
+  window.addEventListener('resize', closeWorkspaceContextMenu);
+  window.addEventListener('blur', closeWorkspaceContextMenu);
+
+  function showWorkspaceFolderContextMenu(event,page,parentId,folder,actions) {
+    closeWorkspaceContextMenu();
+    if(event.defaultPrevented||!page.isConnected||parentId!==activeWorkspaceFolderId||setupMode())return;
+    event.preventDefault();
+    const writable=()=>canWriteWorkspace()&&folder.can_manage_content===true;
+    const canOpenProperties=()=>canWriteWorkspace()&&(folder.can_manage===true||canEditContentFolder(folder));
+    const menu=document.createElement('div');
+    menu.className='workspace-background-menu workspace-folder-context';
+    const choices=[
+      ['open','↗','Open',true],
+      ['download','↓','Download',Boolean(actions.download)],
+      ['rename','✎','Rename',writable()],
+      ['copy','▣','Copy',writable()],
+      ['delete','×','Delete',writable()],
+      ['properties','ⓘ','Properties',canOpenProperties()]
+    ];
+    menu.innerHTML='<div class="workspace-context-panel" role="group" aria-label="Folder actions">'+
+      choices.map(([id,icon,label,enabled])=>`<button type="button" data-context-action="${id}" ${enabled?'':'disabled'}><span aria-hidden="true">${icon}</span>${label}</button>`).join('')+'</div>';
+    page.appendChild(menu);workspaceContextMenu=menu;
+    const panel=menu.firstElementChild;
+    panel.style.left=Math.max(8,Math.min(event.clientX,window.innerWidth-panel.offsetWidth-8))+'px';
+    panel.style.top=Math.max(8,Math.min(event.clientY,window.innerHeight-panel.offsetHeight-8))+'px';
+    menu.addEventListener('click',e=>{
+      const button=e.target.closest('[data-context-action]');
+      if(!button||button.disabled)return;
+      const action=button.dataset.contextAction;
+      closeWorkspaceContextMenu();
+      if(!page.isConnected||parentId!==activeWorkspaceFolderId||setupMode())return;
+      if(['rename','copy','delete'].includes(action)&&!writable())return;
+      if(action==='properties'){
+        if(canOpenProperties())showCustomModal(folder);
+        return;
+      }
+      actions[action]?.();
+    });
+    menu.addEventListener('keydown',e=>{
+      if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+      e.preventDefault();
+      const buttons=[...menu.querySelectorAll('button:not(:disabled)')];
+      const offset=e.key==='ArrowDown'?1:buttons.length-1;
+      buttons[(buttons.indexOf(document.activeElement)+offset)%buttons.length]?.focus({preventScroll:true});
+    });
+    panel.querySelector('button')?.focus({preventScroll:true});
+  }
+
+  async function requestWorkspaceFolderRename(folderId,name) {
+    const response=await fetch('/api/sidebar/rename/'+Number(folderId),{
+      method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({menu_name:name})
+    });
+    let data;
+    try{data=await response.json();}
+    catch{
+      if(response.status===404)throw Error('Rename endpoint unavailable (HTTP 404). Update routes/sidebar.js and restart the Node.js server.');
+      if(response.status===401||response.redirected)throw Error('Session expired. Please sign in again.');
+      throw Error('Unexpected response from the server (HTTP '+response.status+'). Check the Node.js server and try again.');
+    }
+    if(!response.ok||data?.success!==true)throw Error(data?.message||'Unable to rename folder.');
+    return data;
+  }
+
+  function startWorkspaceFolderRename(page, row, folder, parentId) {
+    if(!canWriteWorkspace()||!folder.can_manage_content||!page.isConnected||parentId!==activeWorkspaceFolderId)return;
+    if(page.querySelector('.workspace-inline-rename'))return;
+    const original=row.querySelector('.workspace-entry-open');
+    if(!original)return;
+    const input=document.createElement('input');
+    input.className='workspace-quick-folder-name workspace-inline-rename';
+    input.type='text';input.maxLength=100;input.value=folder.menu_name;input.setAttribute('aria-label','Rename folder');
+    const holder=document.createElement('div');holder.className='workspace-entry-open workspace-quick-folder-copy';
+    holder.appendChild(input);original.replaceWith(holder);row.draggable=false;
+    let finished=false;
+    const current=()=>page.isConnected&&parentId===activeWorkspaceFolderId;
+    function restore(){if(holder.isConnected){holder.replaceWith(original);row.draggable=folder.can_manage===true;}}
+    async function finish(cancel=false){
+      if(finished)return;finished=true;
+      const name=input.value.trim();
+      if(cancel||!name||name===folder.menu_name||!current()||!canWriteWorkspace()){restore();return;}
+      input.disabled=true;
+      try{
+        await requestWorkspaceFolderRename(folder.id,name);
+      }catch(e){restore();if(current())setWorkspaceStatus(e.message,true);return;}
+      let sidebarError=false;
+      try{await loadCustomMenus();}catch{sidebarError=true;}
+      if(current()){
+        const panel=mainContent;
+        await loadWorkspaceFolder(parentId);
+        if(sidebarError&&panel.isConnected&&activeWorkspaceFolderId===parentId)
+          setWorkspaceStatus('Folder renamed, but sidebar refresh failed. Refresh the workspace to see the new name there.',true);
+      }
+    }
+    input.addEventListener('keydown',e=>{
+      if(e.isComposing)return;
+      if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.stopPropagation();void finish(e.key==='Escape');}
+    });
+    input.addEventListener('blur',()=>void finish());
+    input.focus({preventScroll:true});input.select();
+  }
+
+  function copyWorkspaceEntries(folder,entries,canSelect){
+    if(!entries.length||entries.some(entry=>!canSelect(entry)))return;
+    workspaceFolderClipboard={
+      userId:currentUser?.id,companyId:currentUser?.company_id,
+      scope:folder.menu_scope,originId:Number(folder.id),
+      entries:entries.map(entry=>({id:Number(entry.id),type:entry.entry_type,expected_name:entry.display_name}))
+    };
+    setWorkspaceStatus('Copied '+(entries.length===1?'"'+entries[0].display_name+'"':entries.length+' items')+'. Open a destination and choose Paste (Ctrl+V).');
+  }
+
+  function canPasteWorkspaceFolder(destination) {
+    const clipboard=workspaceFolderClipboard;
+    if(!clipboard||workspacePasteBusy||workspaceDeleteBusy||workspaceUploadBusy||!canWriteWorkspace()||
+       clipboard.userId!==currentUser?.id||clipboard.companyId!==currentUser?.company_id||
+       clipboard.scope!==destination.menu_scope||!workspaceWritableUploadFolder(Number(destination.id)))return false;
+    const origin=customMenus.find(m=>Number(m.id)===clipboard.originId&&m.menu_scope===clipboard.scope);
+    if(!origin)return false;
+    return clipboard.entries.every(entry=>entry.type==='folder'
+      ?customMenus.some(m=>Number(m.id)===entry.id&&Number(m.parent_id)===clipboard.originId&&m.can_manage_content===true)&&!isDescendantOrSelf(destination,entry.id)
+      :origin.can_manage_content===true);
+  }
+  async function pasteWorkspaceFolder(page,destination){
+    if(!canPasteWorkspaceFolder(destination)||!page.isConnected||Number(destination.id)!==activeWorkspaceFolderId)return;
+    const source=workspaceFolderClipboard,parentId=Number(destination.id);
+    const label=source.entries.length===1?'"'+source.entries[0].expected_name+'"':source.entries.length+' selected items';
+    if(!window.confirm('Copy '+label+' to "'+destination.menu_name+'"? Folder permissions must be compatible.'))return;
+    if(!canPasteWorkspaceFolder(destination)||source!==workspaceFolderClipboard||!page.isConnected||activeWorkspaceFolderId!==parentId)return;
+    workspacePasteBusy=true;setWorkspaceUploadControls(page,true);closeWorkspaceUploadMenu(page);
+    setWorkspaceStatus('Copying '+label+'…');
+    let confirmed=false;
+    try{
+      const response=await fetch('/api/workspace/'+parentId+'/copy-entries',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_folder_id:source.originId,entries:source.entries})});
+      const data=await response.json();
+      if(!response.ok||!data.success)throw Error(data.message||'Unable to copy selection. Refresh before retrying.');
+      confirmed=true;
+      let sidebarFailed=false;
+      try{await loadCustomMenus();}catch{sidebarFailed=true;}
+      if(page.isConnected&&activeWorkspaceFolderId===parentId){
+        await loadWorkspaceFolder(parentId);
+        if(activeWorkspaceFolderId===parentId)setWorkspaceStatus('Copy complete: '+data.folders+' folder(s), '+data.items+' file(s)/note(s).'+(sidebarFailed?' Refresh to update the sidebar.':''));
+      }
+    }catch(e){
+      const message=confirmed?'Copy completed, but refresh failed. Refresh the Workspace.':e.message||'Copy outcome could not be confirmed. Refresh before retrying.';
+      if(page.isConnected&&activeWorkspaceFolderId===parentId)setWorkspaceStatus(message,true);
+    }finally{workspacePasteBusy=false;setWorkspaceUploadControls(mainContent?.querySelector('.workspace-page'),workspaceDeleteBusy||workspaceUploadBusy);}
+  }
+
+  function quickFolderDefaultName(entries) {
+    const used = new Set(entries.map(entry => String(entry.display_name || '').trim().toLocaleLowerCase()));
+    let name = 'New Folder';
+    for (let suffix = 2; used.has(name.toLocaleLowerCase()); suffix++) name = 'New Folder (' + suffix + ')';
+    return name;
+  }
+
+  // Use the actual parent policy at runtime, rather than copying its current manager/viewer lists.
+  // Personal folders are owner-only; the API only supports inheritance for company folders.
+  function quickFolderPayload(folder, name) {
+    return {
+      menu_name: name,
+      menu_scope: folder.menu_scope,
+      menu_type: 'folder',
+      menu_icon: 'folder',
+      parent_id: Number(folder.id),
+      permission_mode: folder.menu_scope === 'company' ? 'inherit' : 'custom'
+    };
+  }
+
+  function createWorkspaceQuickFolderEditor({page, folder, entries, list, search, canManage, redraw}) {
+    let draft = null;
+    let saving = false;
+    const folderId = Number(folder.id);
+    const current = () => page.isConnected && activeWorkspaceFolderId === folderId;
+    const writable = () => canManage && canWriteWorkspace() && current();
+
+    // Search/sort redraws replace the list's children. Restore the pending row, if any.
+    function restore() {
+      if (!draft) return;
+      list.querySelector('.workspace-empty')?.remove();
+      list.appendChild(draft.row);
+    }
+
+    function start() {
+      if (!writable() || !Number.isSafeInteger(folderId) || folderId <= 0 ||
+          !['company','personal'].includes(folder.menu_scope)) return;
+      if (draft) {
+        if (!saving) draft.input.focus({preventScroll:true});
+        return;
+      }
+
+      const defaultName = quickFolderDefaultName(entries);
+      const row = document.createElement('div');
+      row.className = 'workspace-entry-row workspace-folder-entry workspace-quick-folder';
+      row.innerHTML = `
+        <span class="workspace-entry-icon is-folder" aria-hidden="true">📁</span>
+        <div class="workspace-entry-open workspace-quick-folder-copy">
+          <input type="text" class="workspace-quick-folder-name" aria-label="New folder name" maxlength="100" autocomplete="off" spellcheck="false">
+          <small>Folder</small>
+        </div>
+        <span class="workspace-entry-meta">Folder</span>
+      `;
+      const input = row.querySelector('input');
+      input.value = defaultName;
+      draft = {row,input};
+      if (search) search.value = '';
+      redraw();
+      input.focus({preventScroll:true});
+      input.select();
+      row.scrollIntoView({block:'nearest'});
+
+      async function save(useDefault = false) {
+        if (!draft || saving) return;
+        if (!writable()) {
+          draft = null;
+          if (current()) { redraw(); setWorkspaceStatus('Manage permission required for the parent folder.', true); }
+          return;
+        }
+        const name = useDefault ? defaultName : (input.value.trim() || defaultName);
+        saving = true; // Set before disabling input: blur and Enter must never submit twice.
+        input.value = name;
+        input.disabled = true;
+        row.setAttribute('aria-busy','true');
+        row.querySelector('.workspace-entry-meta').textContent = 'Saving…';
+        setWorkspaceStatus('');
+        try {
+          const response = await fetch('/api/sidebar/add', {
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify(quickFolderPayload(folder,name))
+          });
+          const result = await response.json();
+          if (!response.ok || !result.success) throw Error(result.message || 'Gagal menambah folder.');
+        } catch (error) {
+          draft = null;
+          saving = false;
+          if (current()) {
+            redraw();
+            setWorkspaceStatus((error.message || 'Gagal menambah folder.') + ' Refresh untuk semak sebelum cuba semula.', true);
+          }
+          return;
+        }
+
+        // A successful create is never retried, even if refreshing the tree fails.
+        let sidebarError = false;
+        try { await loadCustomMenus(); } catch { sidebarError = true; }
+        draft = null;
+        if (!current()) return; // Never reopen the old parent after navigation.
+        const wrapper = document.querySelector('.custom-menu-item[data-menu-id="' + folderId + '"]');
+        if (wrapper) {
+          wrapper.classList.add('is-open');
+          wrapper.querySelector(':scope > .custom-menu-row .custom-menu-chevron-btn')?.setAttribute('aria-expanded','true');
+          saveExpandedFolders();
+        }
+        const panel = mainContent;
+        await loadWorkspaceFolder(folderId);
+        if (panel.isConnected && activeWorkspaceFolderId === folderId && sidebarError) {
+          setWorkspaceStatus('Folder berjaya disimpan. Refresh halaman untuk kemas kini sidebar.', true);
+        }
+      }
+
+      input.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        if (event.key === 'Enter' || event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          void save(event.key === 'Escape');
+        }
+      });
+      input.addEventListener('blur', () => { void save(); });
+    }
+
+    return {start,restore};
+  }
 
   function escapeWorkspaceHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -622,9 +1158,10 @@
   }
 
   function getWorkspacePath(folder) {
-    const pathItems = [];
+    const pathItems = [], seen=new Set();
     let current = folder;
-    while (current) {
+    while (current&&!seen.has(String(current.id))) {
+      seen.add(String(current.id));
       pathItems.unshift(current);
       current = customMenus.find(item => Number(item.id) === Number(current.parent_id));
     }
@@ -642,6 +1179,8 @@
     const id = Number(folderId);
     if (!Number.isSafeInteger(id) || id <= 0) return;
 
+    closeWorkspaceContextMenu();
+    workspaceDropBinding?.abort();
     const panel = mainContent;
     const request = ++folderRequest;
     activeWorkspaceFolderId = id;
@@ -678,6 +1217,390 @@
     }
   }
 
+  function workspaceEntryKey(entry){return entry.entry_type+':'+Number(entry.id);}
+
+  // Only the current visible, manageable entries are eligible for mutations. Folder and item
+  // IDs are in different tables; their typed keys must never collide.
+  function createWorkspaceSelection(canSelect,canRead=null){
+    const selected=new Set();
+    let visible=[],visibleByKey=new Map(),anchor=null,viewOnly=null;
+    const eligible=entry=>Boolean(entry&&(canRead?canRead(entry):canSelect(entry)));
+    const byKey=key=>visibleByKey.get(key);
+    const prune=()=>{
+      for(const key of selected)if(!eligible(byKey(key)))selected.delete(key);
+      if(!eligible(byKey(anchor)))anchor=null;
+      if(viewOnly!==null&&(!byKey(viewOnly)||eligible(byKey(viewOnly))))viewOnly=null;
+    };
+    const clear=()=>{selected.clear();anchor=null;viewOnly=null;};
+    return {
+      setVisible(entries){visible=entries;visibleByKey=new Map(entries.map(entry=>[workspaceEntryKey(entry),entry]));prune();},
+      has(key){prune();return selected.has(key);},
+      entries(){
+        prune();
+        const picked=visible.filter(entry=>selected.has(workspaceEntryKey(entry)));
+        // Mutating a mixed read-only/manage selection must never silently
+        // operate on only the writable subset.
+        return picked.every(canSelect)?picked:[];
+      },
+      visualEntries(){prune();return viewOnly!==null?[byKey(viewOnly)]:visible.filter(entry=>selected.has(workspaceEntryKey(entry)));},
+      eligibleCount(){return visible.filter(eligible).length;},
+      clear,
+      all(){clear();for(const entry of visible)if(eligible(entry))selected.add(workspaceEntryKey(entry));},
+      choose(key,{range=false,add=false,replace=false}={}){
+        prune();
+        const entry=byKey(key);
+        // Legacy manage-only selection can highlight a read-only row; read-enabled
+        // selection uses canRead and entries() gates all mutations.
+        if(!eligible(entry)){
+          if(!canRead&&entry&&replace&&!range&&!add){clear();viewOnly=key;}
+          return;
+        }
+        viewOnly=null;
+        if(replace&&!range&&!add){clear();selected.add(key);anchor=key;return;}
+        if(range&&!anchor){
+          if(!add)selected.clear();
+          selected.add(key);anchor=key;return;
+        }
+        if(range&&anchor){
+          const a=visible.findIndex(row=>workspaceEntryKey(row)===anchor);
+          const b=visible.findIndex(row=>workspaceEntryKey(row)===key);
+          if(!add)selected.clear();
+          for(const row of visible.slice(Math.min(a,b),Math.max(a,b)+1))if(eligible(row))selected.add(workspaceEntryKey(row));
+        }else{
+          if(selected.has(key))selected.delete(key);else selected.add(key);
+          anchor=key;
+        }
+      }
+    };
+  }
+
+  // Quick download is intentionally limited to files and folders. Notes keep
+  // their existing context-menu and selection-toolbar download behaviour.
+  function workspaceQuickDownloadMarkup(entry){
+    if(!['file','folder'].includes(entry.entry_type))return '<span class="workspace-quick-download-slot" aria-hidden="true"></span>';
+    return `<span class="workspace-quick-download-slot"><button type="button" class="workspace-quick-download" title="Download" aria-label="Download ${escapeWorkspaceHtml(entry.display_name)}" draggable="false" hidden>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+    </button></span>`;
+  }
+
+  function canWorkspaceQuickDownload(entry,canRead){
+    return Boolean(entry&&['file','folder'].includes(entry.entry_type)&&canRead(entry));
+  }
+
+  function syncWorkspaceQuickDownload(row,entry,canRead,archiveBusy,deleteBusy){
+    const button=row.querySelector('.workspace-quick-download');
+    if(!button)return;
+    const allowed=canWorkspaceQuickDownload(entry,canRead);
+    button.hidden=!allowed;
+    button.disabled=!allowed||deleteBusy||(archiveBusy&&entry.entry_type==='folder');
+  }
+
+  // Mouse selection is independent of open actions and of drag/drop handlers.
+  // Native buttons still open via keyboard (Enter/Space) and single-tap on touch.
+  function bindWorkspaceEntryInteractions({page,list,selection,entryFor,current,isBusy,syncSelection,openEntry,quickDownload}){
+    const editor='input,textarea,select,[contenteditable]';
+    const modifiers=event=>event.ctrlKey||event.metaKey||event.shiftKey||event.altKey;
+    list.addEventListener('change',event=>{
+      if(!event.target.matches('.workspace-entry-select')||!current())return;
+      const entry=entryFor(event.target);
+      if(entry&&!isBusy())selection.choose(workspaceEntryKey(entry));
+      syncSelection();
+    });
+    list.addEventListener('click',event=>{
+      if(!current()||isBusy()||event.defaultPrevented||event.button!==0)return;
+      const entry=entryFor(event.target);
+      if(!entry)return;
+      const quickButton=event.target.closest('.workspace-quick-download');
+      if(quickButton){
+        // Do not select, toggle, focus the name, or open the row. Ignore the
+        // second click of a double-click so it cannot start a second download.
+        event.preventDefault();event.stopPropagation();
+        const row=event.target.closest('[data-workspace-entry-key]');
+        if(!quickButton.hidden&&!quickButton.disabled&&!(event.detail>1)&&!row.querySelector('.workspace-inline-rename'))
+          quickDownload?.(entry);
+        return;
+      }
+      const key=workspaceEntryKey(entry);
+      if(event.target.matches('.workspace-entry-select')){
+        if(event.shiftKey&&!event.target.disabled){
+          event.preventDefault();
+          selection.choose(key,{range:true,add:event.ctrlKey||event.metaKey});
+          queueMicrotask(syncSelection);
+        }
+        return; // Native checkbox change handles the ordinary toggle.
+      }
+      if(event.target.closest(editor))return;
+      const row=event.target.closest('[data-workspace-entry-key]');
+      if(row.querySelector('.workspace-inline-rename'))return;
+      const openButton=row.querySelector('button.workspace-entry-open');
+      if(openButton&&event.target.closest('button.workspace-entry-open')&&
+         !modifiers(event)&&(event.detail===0||(event.pointerType==='touch'&&!selection.visualEntries().length))){
+        openEntry(entry);return;
+      }
+      if(event.altKey)return;
+      selection.choose(key,{replace:true,range:event.shiftKey,add:event.ctrlKey||event.metaKey});
+      syncSelection();
+      openButton?.focus({preventScroll:true});
+    });
+    list.addEventListener('dblclick',event=>{
+      if(event.target.closest('.workspace-quick-download')){
+        event.preventDefault();event.stopPropagation();return;
+      }
+      if(!current()||isBusy()||event.defaultPrevented||event.button!==0||modifiers(event)||event.target.closest(editor))return;
+      const entry=entryFor(event.target);
+      const row=event.target.closest('[data-workspace-entry-key]');
+      if(!entry||row.querySelector('.workspace-inline-rename'))return;
+      event.preventDefault();
+      openEntry(entry);
+    });
+    page.addEventListener('click',event=>{
+      if(!current()||isBusy()||event.defaultPrevented||event.button!==0)return;
+      if(event.target.closest('.workspace-entry-row,.workspace-toolbar,.workspace-browser-toolbar,.workspace-breadcrumb,.workspace-background-menu,button,a,input,select,textarea,label,[contenteditable]'))return;
+      selection.clear();syncSelection();
+    });
+  }
+
+  function showWorkspaceEntryMenu(event,page,folderId,choices,actions){
+    closeWorkspaceContextMenu();
+    if(event.defaultPrevented||!page.isConnected||folderId!==activeWorkspaceFolderId||setupMode())return;
+    event.preventDefault();
+    const menu=document.createElement('div');
+    menu.className='workspace-background-menu workspace-folder-context';
+    menu.innerHTML='<div class="workspace-context-panel" role="group" aria-label="Workspace item actions">'+
+      choices.map(([id,icon,label,enabled])=>`<button type="button" data-context-action="${id}" ${enabled?'':'disabled'}><span aria-hidden="true">${icon}</span>${escapeWorkspaceHtml(label)}</button>`).join('')+'</div>';
+    page.appendChild(menu);workspaceContextMenu=menu;
+    const panel=menu.firstElementChild;
+    panel.style.left=Math.max(8,Math.min(event.clientX,window.innerWidth-panel.offsetWidth-8))+'px';
+    panel.style.top=Math.max(8,Math.min(event.clientY,window.innerHeight-panel.offsetHeight-8))+'px';
+    menu.addEventListener('click',e=>{
+      const button=e.target.closest('[data-context-action]');
+      if(!button||button.disabled)return;
+      const action=button.dataset.contextAction;
+      closeWorkspaceContextMenu();
+      if(page.isConnected&&folderId===activeWorkspaceFolderId&&!setupMode())actions[action]?.();
+    });
+    menu.addEventListener('keydown',e=>{
+      if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+      e.preventDefault();
+      const buttons=[...menu.querySelectorAll('button:not(:disabled)')];
+      if(buttons.length)buttons[(buttons.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length]?.focus({preventScroll:true});
+    });
+    panel.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+  }
+
+  function openWorkspaceEntry(entry){
+    if(entry.entry_type==='folder')openWorkspaceRoute(entry.id);
+    else if(entry.entry_type==='note')openWorkspaceNote(entry.id);
+    else if(entry.mime_type==='application/pdf')openWorkspacePdf(entry.id,entry.display_name);
+    else window.open('/api/workspace/download/'+Number(entry.id),'_blank','noopener');
+  }
+
+  function showWorkspaceItemProperties(page,folder,entry,canSelect,rename=false){
+    const folderId=Number(folder.id);
+    const current=()=>page.isConnected&&activeWorkspaceFolderId===folderId&&!setupMode();
+    const writable=()=>current()&&canSelect(entry)&&!workspaceDeleteBusy&&!workspaceUploadBusy&&!workspacePasteBusy;
+    if(!current()||(rename&&!writable()))return;
+    const date=value=>value&&Number.isFinite(new Date(value).getTime())?new Date(value).toLocaleString():'—';
+    const isNote=entry.entry_type==='note';
+    const dialog=document.createElement('dialog');
+    dialog.className='workspace-item-properties';
+    dialog.setAttribute('aria-labelledby','workspaceItemPropertiesTitle');
+    dialog.setAttribute('aria-modal','true');
+    dialog.innerHTML=`<form>
+      <header class="workspace-properties-header"><span class="workspace-entry-icon ${isNote?'is-note':'is-file'}">${isNote?'📝':'📄'}</span><h2 id="workspaceItemPropertiesTitle">${isNote?'Note':'File'} properties</h2><button type="button" class="workspace-properties-close" aria-label="Close">×</button></header>
+      <label class="workspace-properties-name">Name<input name="itemName" maxlength="${isNote?150:180}" required ${writable()?'':'readonly'}></label>
+      <dl><dt>Type</dt><dd>${escapeWorkspaceHtml(isNote?'Note':entry.mime_type||'File')}</dd>
+      ${isNote?'':'<dt>Size</dt><dd>'+escapeWorkspaceHtml(formatWorkspaceSize(entry.file_size))+'</dd>'}
+      <dt>Location</dt><dd>${escapeWorkspaceHtml('Workspace / '+getWorkspacePath(folder).map(f=>f.menu_name).join(' / '))}</dd>
+      <dt>Created</dt><dd>${escapeWorkspaceHtml(date(entry.created_at))}</dd>
+      <dt>Modified</dt><dd>${escapeWorkspaceHtml(date(entry.updated_at))}</dd>
+      <dt>Access</dt><dd>${writable()?'Manage':'View only'}</dd></dl>
+      <p class="workspace-properties-error" role="alert" hidden></p>
+      <footer><button type="button" class="workspace-btn workspace-btn-secondary" data-close-properties>${writable()?'Cancel':'Close'}</button>
+      <button type="submit" class="workspace-btn workspace-btn-primary" ${writable()?'':'hidden'}>Save changes</button></footer>
+      </form>`;
+    const form=dialog.querySelector('form'),input=form.elements.itemName,save=form.querySelector('[type="submit"]'),error=form.querySelector('[role="alert"]');
+    input.value=entry.display_name;
+    let saving=false;
+    const close=()=>{if(!saving&&dialog.open)dialog.close();};
+    dialog.querySelectorAll('[data-close-properties],.workspace-properties-close').forEach(button=>button.addEventListener('click',close));
+    dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();if(saving||!writable()){error.hidden=false;error.textContent='Manage permission is required.';return;}
+      const name=input.value.trim();
+      if(!name){error.hidden=false;error.textContent='Enter a name.';return;}
+      if(name===entry.display_name){close();return;}
+      saving=true;save.disabled=true;error.hidden=true;
+      try{
+        const response=await fetch('/api/workspace/'+folderId+'/items/'+Number(entry.id)+'/rename',{
+          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({item_name:name,expected_name:entry.display_name})});
+        const result=await response.json();
+        if(!response.ok||!result.success)throw Error(result.message||'Unable to rename item.');
+        saving=false;close();if(current())await loadWorkspaceFolder(folderId);
+      }catch(e){error.hidden=false;error.textContent=e.message||'Unable to save changes. Refresh before retrying.';}
+      finally{saving=false;save.disabled=!writable();}
+    });
+    page.appendChild(dialog);dialog.showModal();
+    if(rename&&writable()){input.focus();input.select();}
+    workspaceDropBinding?.signal.addEventListener('abort',()=>{if(dialog.open)dialog.close();dialog.remove();},{once:true});
+  }
+
+  // A batch is deliberately sequential: a confirmed result belongs to exactly one
+  // selected entry, and an ambiguous failure is never retried automatically.
+  async function runWorkspaceDeletionQueue(entries,{current,canSelect,remove,report}){
+    const result={done:0,folders:0,items:0,warnings:0,failed:[],unknown:[],remaining:[]};
+    for(let i=0;i<entries.length;i++){
+      const entry=entries[i];
+      if(!current()){result.remaining=entries.slice(i);break;}
+      if(!canSelect(entry)){result.failed.push(entry.display_name+': Manage permission no longer available.');continue;}
+      report(result,entry,i);
+      try{
+        const response=await remove(entry);
+        let data;
+        try{data=await response.json();}catch{}
+        if(response.ok&&data?.success===true){
+          result.done++;result.folders+=Number(data.folders)||0;result.items+=Number(data.items)||0;
+          result.warnings+=Number(data.cleanup_warnings)||0;
+        }else if(response.status>=500||!data||response.redirected||response.ok){
+          result.unknown.push(entry.display_name);result.remaining=entries.slice(i+1);break;
+        }else{
+          result.failed.push(entry.display_name+': '+(data.message||'Deletion rejected (HTTP '+response.status+')'));
+          if([401,402,429].includes(response.status)){result.remaining=entries.slice(i+1);break;}
+        }
+      }catch{result.unknown.push(entry.display_name);result.remaining=entries.slice(i+1);break;}
+    }
+    return result;
+  }
+
+  function setWorkspaceDeleteProgress(total,result,active,extra=''){
+    const panel=document.getElementById('workspaceDeletePanel');
+    if(!panel)return;
+    panel.hidden=false;
+    panel.querySelector('#workspaceDeleteTitle').textContent=active?'Deleting selected items':result.done===total&&!result.warnings&&!extra?'Delete complete':'Delete finished with issues';
+    panel.querySelector('#workspaceDeleteDismiss').hidden=active;
+    const meter=panel.querySelector('progress');meter.max=total;meter.value=result.done;
+    panel.querySelector('#workspaceDeleteCount').textContent=result.done+' of '+total+' selected entries confirmed';
+    const summary=[result.folders+' folder(s), '+result.items+' file(s)/note(s) deleted.'];
+    if(result.failed.length)summary.push('Not deleted:\n'+result.failed.join('\n'));
+    if(result.unknown.length)summary.push('Unconfirmed — refresh and check before retrying:\n'+result.unknown.join('\n'));
+    if(result.remaining.length)summary.push('Not attempted:\n'+result.remaining.map(e=>e.display_name).join('\n'));
+    if(result.warnings)summary.push(result.warnings+' stored file(s) could not be cleaned up. Ask an administrator to check storage.');
+    if(extra)summary.push(extra);
+    panel.querySelector('#workspaceDeleteStatus').textContent=summary.join('\n');
+    panel.classList.toggle('is-error',!active&&(result.done!==total||Boolean(result.warnings)||Boolean(extra)));
+  }
+
+  async function deleteWorkspaceEntries(page,folderId,entries,canSelect,onChanged){
+    if(workspaceDeleteBusy||workspaceUploadBusy||workspacePasteBusy||!page.isConnected||!canWriteWorkspace()||folderId!==activeWorkspaceFolderId)return;
+    const requested=[...new Map(entries.map(entry=>[workspaceEntryKey(entry),entry])).values()];
+    if(!requested.length)return;
+    if(requested.some(entry=>!canSelect(entry))){setWorkspaceStatus('Manage permission required for each selected entry. Refresh and try again.',true);return;}
+    const folders=requested.filter(entry=>entry.entry_type==='folder').length;
+    const names=requested.slice(0,8).map(entry=>'• '+entry.display_name).join('\n');
+    if(!window.confirm('Permanently delete '+requested.length+' selected item(s)?\n\n'+names+
+      (requested.length>8?'\n… and '+(requested.length-8)+' more':'')+
+      '\n\n'+folders+' folder(s), '+(requested.length-folders)+' file(s)/note(s).'+
+      (folders?' All contents and subfolders of selected folders will be deleted only if you have permission to manage the entire tree.':'')+
+      '\nThis action cannot be undone.'))return;
+    const current=()=>page.isConnected&&folderId===activeWorkspaceFolderId&&canWriteWorkspace()&&!setupMode();
+    if(!current()||requested.some(entry=>!canSelect(entry)))return;
+    workspaceDeleteBusy=true;
+    closeWorkspaceUploadMenu(page);setWorkspaceUploadControls(page,true);
+    const uploadPanel=document.getElementById('workspaceUploadPanel');if(uploadPanel)uploadPanel.hidden=true;
+    onChanged?.();
+    try{
+      const final=await runWorkspaceDeletionQueue(requested,{
+        current,canSelect,
+        remove:entry=>fetch('/api/workspace/'+folderId+'/delete-entry',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({id:Number(entry.id),type:entry.entry_type,expected_name:entry.display_name,confirm_delete:true})
+        }),
+        report:(result,entry,index)=>setWorkspaceDeleteProgress(requested.length,result,true,'Deleting '+(index+1)+' of '+requested.length+': '+entry.display_name)
+      });
+      let refreshWarning='';
+      if(final.done||final.unknown.length){
+        try{await loadCustomMenus();}catch{refreshWarning='Sidebar refresh failed. Refresh the workspace to check the results.';}
+        if(page.isConnected&&activeWorkspaceFolderId===folderId){
+          try{await loadWorkspaceFolder(folderId);}catch{refreshWarning='Refresh the workspace to check the results.';}
+        }
+      }
+      setWorkspaceDeleteProgress(requested.length,final,false,refreshWarning);
+    }finally{
+      workspaceDeleteBusy=false;
+      setWorkspaceUploadControls(mainContent?.querySelector('.workspace-page'),false);
+      onChanged?.();
+      workspaceSelectionRefresh?.();
+    }
+  }
+
+  // Only one archive at a time per browser. The transfer is independent of the
+  // current Workspace route; no modal, no fake percentages, no partial ZIP saved.
+  async function downloadWorkspaceEntries(origin,entries){
+    if(!entries.length||setupMode())return;
+    if(entries.length===1&&entries[0].entry_type==='file'){
+      window.open('/api/workspace/download/'+Number(entries[0].id),'_blank','noopener');return;
+    }
+    if(workspaceDownloadController)return;
+    const panel=document.getElementById('workspaceDownloadPanel');
+    const title=panel.querySelector('#workspaceDownloadTitle'),meter=panel.querySelector('progress');
+    const status=panel.querySelector('#workspaceDownloadStatus'),cancel=panel.querySelector('#workspaceDownloadCancel'),dismiss=panel.querySelector('#workspaceDownloadDismiss');
+    const controller=new AbortController(),actorId=currentUser?.id,companyId=currentUser?.company_id;
+    workspaceDownloadController=controller;workspaceSelectionRefresh?.();
+    panel.hidden=false;panel.classList.remove('is-error');title.textContent='Preparing ZIP download';
+    meter.hidden=false;meter.removeAttribute('value');
+    status.textContent='Checking access and files…';cancel.hidden=false;dismiss.hidden=true;
+    cancel.onclick=()=>controller.abort();
+    dismiss.onclick=()=>{panel.hidden=true;};
+    try{
+      const body=JSON.stringify({entries:entries.map(e=>({id:Number(e.id),type:e.entry_type,expected_name:e.display_name}))});
+      // Express's existing JSON body limit is 100 KiB. Keep it unchanged.
+      if(new Blob([body]).size>100*1024)throw Error('Too many selected names for one request. Download a smaller selection.');
+      const response=await fetch('/api/workspace/'+Number(origin)+'/download-entries',{
+        method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body
+      });
+      if(!response.ok){
+        let result;try{result=await response.json();}catch{}
+        throw Error(result?.message||'Download request failed (HTTP '+response.status+').');
+      }
+      const size=Number(response.headers.get('X-Luqtech-Archive-Length')||response.headers.get('Content-Length'));
+      const max=260*1024*1024; // Server limits content to 250 MiB plus ZIP metadata.
+      if(!response.headers.get('Content-Type')?.startsWith('application/zip')||!response.body||
+         !Number.isSafeInteger(size)||size<22||size>max)throw Error('Invalid ZIP response.');
+      const filename=decodeURIComponent(response.headers.get('X-Luqtech-Archive-Name')||'');
+      if(!filename||!filename.endsWith('.zip')||/[\\/\x00-\x1f]/.test(filename))throw Error('Invalid ZIP filename.');
+      title.textContent='Downloading ZIP';meter.max=size;meter.value=0;
+      let received=0,lastUpdate=0;const chunks=[];
+      const reader=response.body.getReader();
+      try{
+        while(true){
+          const {value,done}=await reader.read();if(done)break;
+          received+=value.byteLength;
+          if(received>size)throw Error('Unexpected ZIP length.');
+          chunks.push(value);
+          if(Date.now()-lastUpdate>100||received===size){
+            meter.value=received;status.textContent=formatWorkspaceSize(received)+' / '+formatWorkspaceSize(size);lastUpdate=Date.now();
+          }
+        }
+      }finally{reader.releaseLock();}
+      if(received!==size)throw Error('ZIP transfer was interrupted.');
+      if(controller.signal.aborted||setupMode()||currentUser?.id!==actorId||currentUser?.company_id!==companyId)throw Error('Account access changed.');
+      const blob=new Blob(chunks,{type:'application/zip'});
+      const url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download=filename;document.body.appendChild(link);
+      try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+      meter.value=size;title.textContent='ZIP ready';status.textContent=filename+' — received in full and sent to your browser Downloads.';
+    }catch(error){
+      // A failed or cancelled fetch must never create a partial local ZIP.
+      const cancelled=controller.signal.aborted;
+      controller.abort();meter.hidden=true;panel.classList.toggle('is-error',!cancelled);
+      title.textContent=cancelled?'Download cancelled':'Download failed';
+      status.textContent=cancelled?'No ZIP was saved.':((error.message||'Unable to download ZIP. Please try again.')+' No partial ZIP was saved.');
+    }finally{
+      workspaceDownloadController=null;cancel.hidden=true;dismiss.hidden=false;workspaceSelectionRefresh?.();
+    }
+  }
+
   function renderWorkspace(data) {
     if (!mainContent) return;
     const folder = data.folder || {};
@@ -706,9 +1629,17 @@
             <p>Urus folder, dokumen, fail dan nota dalam satu tempat.</p>
           </div>
           <div class="workspace-toolbar" ${canManage?'':'hidden'}>
-            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceUploadBtn">＋ Upload File</button>
+            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceNewFolderBtn">＋ New Folder</button>
+            <div class="workspace-upload-wrap">
+              <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceUploadBtn" aria-expanded="false" aria-controls="workspaceUploadMenu" ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''}>＋ Upload ▾</button>
+              <div class="workspace-upload-menu" id="workspaceUploadMenu" hidden>
+                <button type="button" data-upload-choice="files">📄 Upload Files</button>
+                <button type="button" data-upload-choice="folder">📁 Upload Folder</button>
+              </div>
+            </div>
             <button type="button" class="workspace-btn workspace-btn-primary" id="workspaceNewNoteBtn">＋ New Note</button>
-            <input type="file" id="workspaceFileInput" hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp">
+            <input type="file" id="workspaceFileInput" hidden multiple ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''} accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp">
+            <input type="file" id="workspaceFolderInput" hidden multiple webkitdirectory ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''}>
           </div>
         </div>
 
@@ -727,18 +1658,166 @@
               <option value="size">Saiz</option>
             </select>
           </label>
-          <span class="workspace-entry-count" id="workspaceEntryCount">${entries.length} item</span>
+          <div class="workspace-selection-controls">
+            <button type="button" class="workspace-btn workspace-btn-secondary workspace-select-all" id="workspaceSelectAll">Select all</button>
+            <span id="workspaceSelectedCount" role="status" hidden></span>
+            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceDownloadSelected" hidden>Download</button>
+            <button type="button" class="workspace-btn workspace-btn-danger" id="workspaceDeleteSelected" hidden>Delete</button>
+            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceCopySelected" hidden>Copy</button>
+            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceClearSelected" hidden>Clear</button>
+          </div>
+          <div class="workspace-drop-feedback">
+            <span class="workspace-entry-count" id="workspaceEntryCount">${entries.length} item</span>
+            <span class="workspace-drop-message" id="workspaceDropMessage" aria-hidden="true" hidden>↑ Drop files &amp; folders here</span>
+          </div>
         </div>
 
-        <div class="workspace-section workspace-unified-section">
+        <div class="workspace-section workspace-unified-section" id="workspaceDropZone">
           <div class="workspace-entry-list" id="workspaceEntryList"></div>
+          <div class="workspace-drop-overlay" id="workspaceDropOverlay" aria-hidden="true" hidden></div>
         </div>
         <div class="workspace-status" id="workspaceStatus" role="status"></div>
       </section>`;
 
+    const page = mainContent.querySelector('.workspace-page');
+    const renderedFolderId = Number(folder.id);
     const list = document.getElementById('workspaceEntryList');
     const search = document.getElementById('workspaceSearch');
     const sort = document.getElementById('workspaceSort');
+    const quickFolder = createWorkspaceQuickFolderEditor({page,folder,entries,list,search,canManage,redraw:drawEntries});
+
+    const current=()=>page.isConnected&&renderedFolderId===activeWorkspaceFolderId&&!setupMode();
+    const canSelect=entry=>current()&&canWriteWorkspace()&&Boolean(entry.entry_type==='folder'
+      ?customMenus.find(m=>Number(m.id)===Number(entry.id)&&m.menu_type==='folder'&&Number(m.parent_id)===renderedFolderId&&m.can_manage_content===true)
+      :canManage&&workspaceWritableUploadFolder(renderedFolderId));
+    const canRead=entry=>current()&&Boolean(entry.entry_type==='folder'
+      ?customMenus.find(m=>Number(m.id)===Number(entry.id)&&Number(m.parent_id)===renderedFolderId&&m.menu_type==='folder')
+      :customMenus.find(m=>Number(m.id)===renderedFolderId&&m.menu_type==='folder'));
+    const selection=createWorkspaceSelection(canSelect,canRead);
+    const entriesByKey=new Map(entries.map(entry=>[workspaceEntryKey(entry),entry]));
+    const selectAll=page.querySelector('#workspaceSelectAll'),selectedCount=page.querySelector('#workspaceSelectedCount');
+    const downloadSelected=page.querySelector('#workspaceDownloadSelected');
+    const copySelected=page.querySelector('#workspaceCopySelected'),deleteSelected=page.querySelector('#workspaceDeleteSelected'),clearSelected=page.querySelector('#workspaceClearSelected');
+    function syncSelection(){
+      const selected=selection.entries(),visual=selection.visualEntries(),count=selected.length,eligible=selection.eligibleCount();
+      const keys=new Set(visual.map(workspaceEntryKey));
+      page.classList.toggle('has-workspace-selection',visual.length>0);
+      list.querySelectorAll('[data-workspace-entry-key]').forEach(row=>{
+        const entry=entriesByKey.get(row.dataset.workspaceEntryKey);
+        const checked=keys.has(row.dataset.workspaceEntryKey);
+        row.classList.toggle('is-workspace-selected',checked);
+        const input=row.querySelector('.workspace-entry-select');
+        if(input){input.checked=checked;input.disabled=!entry||!canRead(entry)||workspaceDeleteBusy; }
+        syncWorkspaceQuickDownload(row,entry,canRead,Boolean(workspaceDownloadController),workspaceDeleteBusy);
+      });
+      selectAll.hidden=!eligible;selectAll.disabled=workspaceDeleteBusy;
+      selectAll.textContent=visual.length&&visual.length===eligible?'Deselect all':'Select all';
+      selectedCount.hidden=!visual.length;selectedCount.textContent=visual.length+' selected'+(count?'':' (view)');
+      downloadSelected.hidden=!visual.length;downloadSelected.disabled=(Boolean(workspaceDownloadController)&&!(visual.length===1&&visual[0].entry_type==='file'))||!current();
+      deleteSelected.hidden=!count;deleteSelected.disabled=workspaceDeleteBusy||workspaceUploadBusy||workspacePasteBusy;
+      copySelected.hidden=!count;copySelected.disabled=workspaceDeleteBusy||workspaceUploadBusy||workspacePasteBusy;
+      clearSelected.hidden=!visual.length;clearSelected.disabled=workspaceDeleteBusy;
+    }
+    const remove=targets=>deleteWorkspaceEntries(page,renderedFolderId,targets,canSelect,()=>{
+      selection.clear();if(current())syncSelection();
+    });
+    const entryFor=target=>{
+      const row=target.closest?.('[data-workspace-entry-key]');
+      return row&&list.contains(row)?entriesByKey.get(row.dataset.workspaceEntryKey):null;
+    };
+    const selectToggle=()=>{if(selection.visualEntries().length===selection.eligibleCount())selection.clear();else selection.all();syncSelection();};
+    selectAll.addEventListener('click',selectToggle);
+    clearSelected.addEventListener('click',()=>{selection.clear();syncSelection();});
+    deleteSelected.addEventListener('click',()=>void remove(selection.entries()));
+    const copy=targets=>{if(!workspacePasteBusy&&!workspaceDeleteBusy&&!workspaceUploadBusy)copyWorkspaceEntries(folder,targets,canSelect);};
+    copySelected.addEventListener('click',()=>copy(selection.entries()));
+    const download=targets=>{
+      if(current()&&targets.length&&targets.every(canRead))void downloadWorkspaceEntries(renderedFolderId,targets);
+    };
+    downloadSelected.addEventListener('click',()=>download(selection.visualEntries()));
+    bindWorkspaceEntryInteractions({page,list,selection,entryFor,current,
+      isBusy:()=>workspaceDeleteBusy,syncSelection,openEntry:openWorkspaceEntry,
+      quickDownload:entry=>{
+        if(canWorkspaceQuickDownload(entry,canRead)&&!workspaceDeleteBusy&&
+           (entry.entry_type==='file'||!workspaceDownloadController))download([entry]);
+      }});
+
+    // Right-click on an already selected row retains the entire selection.
+    mainContent.oncontextmenu=event=>{
+      if(!current())return;
+      if(workspaceContextMenu?.contains(event.target)){event.preventDefault();return;}
+      if(event.target.closest?.('input:not(.workspace-entry-select),textarea,[contenteditable]'))return;
+      const entry=entryFor(event.target);
+      if(entry){
+        const key=workspaceEntryKey(entry),selected=selection.visualEntries();
+        if(selection.has(key)&&selected.length>1){
+          const writable=selection.entries().length===selected.length&&!workspaceDeleteBusy&&!workspaceUploadBusy&&!workspacePasteBusy;
+          showWorkspaceEntryMenu(event,page,renderedFolderId,[
+            ['download','↓','Download '+selected.length+' selected',!workspaceDownloadController],
+            ['copy','▣','Copy '+selected.length+' selected',writable],
+            ['delete','×','Delete '+selected.length+' selected',writable],
+            ['clear','↶','Clear selection',true]
+          ],{download:()=>download(selected),copy:()=>copy(selected),delete:()=>void remove(selected),clear:()=>{selection.clear();syncSelection();}});
+          return;
+        }
+        if(!selection.has(key)){selection.choose(key,{replace:true});syncSelection();}
+        if(entry.entry_type==='folder'){
+          const child=customMenus.find(m=>Number(m.id)===Number(entry.id));
+          if(child){
+            const row=event.target.closest('[data-workspace-entry-key]');
+            showWorkspaceFolderContextMenu(event,page,renderedFolderId,child,{
+              open:()=>openWorkspaceRoute(child.id),
+              download:workspaceDownloadController?null:()=>download([entry]),
+              rename:()=>startWorkspaceFolderRename(page,row,child,renderedFolderId),
+              copy:()=>copy([entry]),
+              delete:()=>void remove([entry])
+            });
+          }else event.preventDefault();
+          return;
+        }
+        const writable=canSelect(entry)&&!workspaceDeleteBusy&&!workspaceUploadBusy&&!workspacePasteBusy;
+        const choices=[['open','↗','Open',true]];
+        choices.push(['download','↓','Download',entry.entry_type==='file'||!workspaceDownloadController]);
+        choices.push(['rename','✎','Rename',writable],['copy','▣','Copy',writable],['delete','×','Delete',writable],['properties','ⓘ','Properties',true]);
+        showWorkspaceEntryMenu(event,page,renderedFolderId,choices,{
+          open:()=>openWorkspaceEntry(entry),
+          download:()=>download([entry]),
+          rename:()=>showWorkspaceItemProperties(page,folder,entry,canSelect,true),
+          copy:()=>copy([entry]),
+          delete:()=>void remove([entry]),properties:()=>showWorkspaceItemProperties(page,folder,entry,canSelect)
+        });
+        return;
+      }
+      if(!event.target.closest?.('.workspace-toolbar,.workspace-browser-toolbar,button,a,input,select,textarea,label')){
+        selection.clear();syncSelection();
+      }
+      showWorkspaceContextMenu(event,page,renderedFolderId,canManage,quickFolder.start,
+        canPasteWorkspaceFolder(folder)?()=>pasteWorkspaceFolder(page,folder):null);
+    };
+
+    function handleSelectionKeys(event){
+      if(!current()||event.defaultPrevented||event.isComposing||workspaceDeleteBusy)return;
+      if(event.target.closest?.('input:not(.workspace-entry-select),textarea,select,[contenteditable]'))return;
+      if(event.target!==document.body&&event.target!==document.documentElement&&!page.contains(event.target)&&
+         !((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='v'&&event.target.closest?.('.custom-menu-main')))return;
+      if([...document.querySelectorAll('[aria-modal="true"]')].some(el=>el.getClientRects().length))return;
+      if(workspaceContextMenu||window.getSelection()?.toString())return;
+      if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='c'){
+        const picked=selection.entries(),focused=entryFor(event.target);
+        const targets=selection.visualEntries().length?picked:focused&&canSelect(focused)?[focused]:[];
+        if(targets.length&&!workspacePasteBusy&&!workspaceUploadBusy){event.preventDefault();if(!event.repeat)copy(targets);}return;
+      }
+      if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='v'&&canPasteWorkspaceFolder(folder)){
+        event.preventDefault();if(!event.repeat)void pasteWorkspaceFolder(page,folder);return;
+      }
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'&&selection.eligibleCount()){
+        event.preventDefault();selection.all();syncSelection();
+      }else if(event.key==='Delete'&&selection.entries().length){
+        event.preventDefault();if(!event.repeat)void remove(selection.entries());
+      }else if(event.key==='Escape'&&selection.visualEntries().length){
+        event.preventDefault();selection.clear();syncSelection();
+      }
+    }
 
     function drawEntries() {
       const query = (search?.value || '').trim().toLocaleLowerCase();
@@ -759,40 +1838,51 @@
         return a.display_name.localeCompare(b.display_name, 'ms');
       });
 
+      closeWorkspaceContextMenu();
+      entriesByKey.clear();
+      for(const entry of entries)entriesByKey.set(workspaceEntryKey(entry),entry);
+      selection.setVisible(visible);
       const count = document.getElementById('workspaceEntryCount');
       if (count) count.textContent = `${visible.length} daripada ${entries.length} item`;
       if (!list) return;
       if (!visible.length) {
         list.innerHTML = entries.length
           ? '<div class="workspace-empty workspace-filter-empty"><div class="workspace-empty-icon">⌕</div><strong>Tiada hasil carian</strong><p>Cuba kata kunci yang lain.</p></div>'
-          : '<div class="workspace-empty"><div class="workspace-empty-icon">📂</div><strong>Folder ini masih kosong</strong><p>Upload dokumen atau cipta nota baharu untuk bermula.</p></div>';
+          : `<div class="workspace-empty"><div class="workspace-empty-icon">📂</div><strong>Folder ini masih kosong</strong><p>${canManage?'Upload atau drag &amp; drop fail dan folder di sini.':'Tiada fail atau folder untuk dipaparkan.'}</p></div>`;
+        quickFolder.restore();syncSelection();
         return;
       }
 
       list.innerHTML = visible.map(entry => {
+        const entryKey=workspaceEntryKey(entry);
+        const checkbox=`<input type="checkbox" class="workspace-entry-select" aria-label="Select ${escapeWorkspaceHtml(entry.display_name)}" ${canRead(entry)?'':'disabled'}>`;
         if (entry.entry_type === 'folder') {
           return `
-            <div class="workspace-entry-row workspace-folder-entry" data-workspace-folder-row="${Number(entry.id)}">
+            <div class="workspace-entry-row workspace-folder-entry" data-workspace-folder-row="${Number(entry.id)}" data-workspace-entry-key="${entryKey}">
+              ${checkbox}
               <span class="workspace-entry-icon is-folder">📁</span>
               <button type="button" class="workspace-entry-open" data-open-folder="${Number(entry.id)}">
                 <strong>${escapeWorkspaceHtml(entry.display_name)}</strong>
                 <small>Folder</small>
               </button>
               <span class="workspace-entry-meta">Folder</span>
+              ${workspaceQuickDownloadMarkup(entry)}
               <span class="workspace-entry-chevron">›</span>
             </div>`;
         }
         const isNote = entry.entry_type === 'note';
         const detail = isNote ? 'Nota' : `${escapeWorkspaceHtml(entry.mime_type || 'Fail')} · ${formatWorkspaceSize(entry.file_size)}`;
         return `
-          <div class="workspace-entry-row" data-workspace-item-row="${Number(entry.id)}">
+          <div class="workspace-entry-row" data-workspace-item-row="${Number(entry.id)}" data-workspace-entry-key="${entryKey}">
+            ${checkbox}
             <span class="workspace-entry-icon ${isNote ? 'is-note' : 'is-file'}">${isNote ? '📝' : (entry.mime_type === 'application/pdf' ? '📕' : '📄')}</span>
             <button type="button" class="workspace-entry-open" data-item-id="${Number(entry.id)}" data-item-type="${isNote ? 'note' : 'file'}" data-mime-type="${escapeWorkspaceHtml(entry.mime_type || '')}" data-item-name="${escapeWorkspaceHtml(entry.display_name)}">
               <strong>${escapeWorkspaceHtml(entry.display_name)}</strong>
               <small>${detail}</small>
             </button>
             <span class="workspace-entry-meta">${isNote ? 'Nota' : formatWorkspaceSize(entry.file_size)}</span>
-            <button type="button" ${canManage?'':'hidden'} class="workspace-icon-btn" title="Padam item" aria-label="Padam ${escapeWorkspaceHtml(entry.display_name)}" data-delete-item="${Number(entry.id)}">×</button>
+            ${workspaceQuickDownloadMarkup(entry)}
+            <span class="workspace-entry-chevron" aria-hidden="true"></span>
           </div>`;
       }).join('');
 
@@ -807,24 +1897,25 @@
         const item = items.find(entry => Number(entry.id) === itemId);
         if (item&&canManage) attachWorkspaceDraggable(row, { type: item.item_type === 'note' ? 'note' : 'file', id: itemId });
       });
-      list.querySelectorAll('[data-open-folder]').forEach(button =>
-        button.addEventListener('click', () => openWorkspaceRoute(button.dataset.openFolder)));
-      list.querySelectorAll('[data-item-id]').forEach(button => {
-        button.addEventListener('click', () => {
-          if (button.dataset.itemType === 'note') openWorkspaceNote(button.dataset.itemId);
-          else if (button.dataset.mimeType === 'application/pdf') openWorkspacePdf(button.dataset.itemId, button.dataset.itemName);
-          else window.open(`/api/workspace/download/${button.dataset.itemId}`, '_blank', 'noopener');
-        });
-      });
-      list.querySelectorAll('[data-delete-item]').forEach(button =>
-        button.addEventListener('click', () => deleteWorkspaceItem(button.dataset.deleteItem)));
+      quickFolder.restore();syncSelection();
     }
 
     mainContent.querySelectorAll('[data-crumb-id]').forEach(button =>
       button.addEventListener('click', () => openWorkspaceRoute(button.dataset.crumbId)));
-    document.getElementById('workspaceUploadBtn')?.addEventListener('click', () =>
-      document.getElementById('workspaceFileInput')?.click());
-    document.getElementById('workspaceFileInput')?.addEventListener('change', uploadWorkspaceFile);
+    document.getElementById('workspaceNewFolderBtn')?.addEventListener('click', () => showCustomModal(null,null,'general',folder));
+    bindWorkspaceUploadMenu(page,renderedFolderId,canManage);
+    if(workspaceDropBinding){
+      workspaceSelectionRefresh=syncSelection;
+      const signal=workspaceDropBinding.signal;
+      document.addEventListener('keydown',handleSelectionKeys,{signal});
+      // Clicking the content panel's padding still clears the selection.
+      mainContent.addEventListener('click',event=>{
+        if(event.target===mainContent&&event.button===0&&!event.defaultPrevented&&current()&&!workspaceDeleteBusy){
+          selection.clear();syncSelection();
+        }
+      },{signal});
+      signal.addEventListener('abort',()=>{if(workspaceSelectionRefresh===syncSelection)workspaceSelectionRefresh=null;},{once:true});
+    }
     document.getElementById('workspaceNewNoteBtn')?.addEventListener('click', createWorkspaceNote);
     search?.addEventListener('input', drawEntries);
     sort?.addEventListener('change', drawEntries);
@@ -834,6 +1925,8 @@
   async function openWorkspacePdf(itemId, itemName) {
     const panel = mainContent;
     if (!mainContent) return;
+    closeWorkspaceContextMenu();
+    workspaceDropBinding?.abort();
     const folderId = activeWorkspaceFolderId;
     const canManage=customMenus.some(m=>Number(m.id)===Number(folderId)&&m.can_manage_content)&&!['setup','read_only'].includes(accessState.mode);
     mainContent.innerHTML = `
@@ -930,45 +2023,420 @@
     }
   }
 
-  async function uploadWorkspaceFile(event) {
-    const panel = mainContent;
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const formData = new FormData();
-    formData.append('workspace_file', file);
-    try {
-      const response = await fetch(`/api/workspace/${activeWorkspaceFolderId}/upload`, {
-        method: 'POST',
-        body: formData
-      });
-      const result = await response.json();
-      if (!panel.isConnected) return;
-      if (!response.ok || !result.success) throw new Error(result.message || 'Upload gagal.');
-      await loadWorkspaceFolder(activeWorkspaceFolderId);
-    } catch (error) {
-      if (!panel.isConnected) return;
-      setWorkspaceStatus(error.message, true);
-    } finally {
-      event.target.value = '';
+  // Progress survives in-app navigation without a blocking alert.
+  function setWorkspaceUploadStatus(page,message,isError=false,progress=null){
+    const panel=document.getElementById('workspaceUploadPanel');
+    const status=panel?.querySelector('#workspaceUploadStatus');
+    if(!panel||!status)return;
+    panel.hidden=false;
+    if(progress?.active){const deletion=document.getElementById('workspaceDeletePanel');if(deletion)deletion.hidden=true;}
+    status.textContent=message;
+    panel.classList.toggle('is-error',isError);
+    panel.querySelector('#workspaceUploadTitle').textContent=progress?.active
+      ? 'Uploading files & folders' : isError?'Upload finished with issues':'Upload complete';
+    panel.querySelector('#workspaceUploadDismiss').hidden=Boolean(progress?.active);
+    const meter=panel.querySelector('#workspaceUploadProgress');
+    const count=panel.querySelector('#workspaceUploadCount');
+    meter.hidden=!progress;
+    count.hidden=!progress;
+    if(progress){
+      if(progress.total){
+        meter.max=progress.total;
+        meter.value=progress.done;
+        count.textContent=progress.done+' of '+progress.total+' items confirmed'+(progress.destination?' · '+progress.destination:'');
+      }else{
+        meter.removeAttribute('value');
+        count.textContent='Reading selection…';
+      }
     }
   }
 
-  async function deleteWorkspaceItem(itemId) {
-    const panel = mainContent;
-    const item = document.querySelector(`[data-delete-item="${Number(itemId)}"]`)?.closest('.workspace-item-row');
-    const itemName = item?.querySelector('strong')?.textContent || 'item ini';
-    if (!window.confirm(`Padam "${itemName}"? Tindakan ini tidak boleh dibuat asal.`)) return;
-    try {
-      const response = await fetch(`/api/workspace/items/${itemId}`, { method: 'DELETE' });
-      const result = await response.json();
-      if (!panel.isConnected) return;
-      if (!response.ok || !result.success) throw new Error(result.message || 'Gagal memadam item.');
-      await loadWorkspaceFolder(activeWorkspaceFolderId);
-    } catch (error) {
-      if (!panel.isConnected) return;
-      setWorkspaceStatus(error.message, true);
+  let workspaceDropBinding=null;
+
+  function planWorkspaceUploadEntries(records,existingNames=[],singleRoot=false) {
+    const directories=new Map(),documents=[],roots=new Set();
+    for(const {file,path} of records){
+      const parts=String(path||'').split('/');
+      if(parts.some(part=>!part||part==='.'||part==='..'||/[\\\x00-\x1f]/.test(part))||
+        (file&&parts.at(-1)!==file.name)|| (singleRoot&&(!file||parts.length<2)))
+        throw Error('Invalid folder or file path. No files were uploaded.');
+      const depth=file?parts.length-1:parts.length;
+      if(depth)roots.add(parts[0]);
+      if(singleRoot&&roots.size>1)throw Error('Select one root folder at a time.');
+      for(let i=1;i<=depth;i++){
+        const name=parts[i-1];
+        if(name.length>100||name.trim()!==name)throw Error('Invalid folder name: '+name+'. Folder names must contain 1–100 characters without leading or trailing spaces.');
+        const key=parts.slice(0,i).join('/');
+        if(!directories.has(key))directories.set(key,{key,name,parentKey:i===1?null:parts.slice(0,i-1).join('/')});
+      }
+      if(file)documents.push({file,parentKey:depth?parts.slice(0,-1).join('/'):null,label:parts.join('/')});
+    }
+    const used=new Set(existingNames.map(n=>String(n).trim().toLowerCase()));
+    const rootNames=[];
+    for(const root of roots){
+      let name=root,suffix=2;
+      while(used.has(name.toLowerCase())){
+        const tail=' ('+(suffix++)+')';
+        name=root.slice(0,100-tail.length).trimEnd()+tail;
+      }
+      used.add(name.toLowerCase());
+      directories.get(root).name=name;rootNames.push(name);
+    }
+    return {rootNames,directories:[...directories.values()],documents};
+  }
+
+  // Capture all entries synchronously while the drop event is active. The
+  // browser only grants access to the explicitly dropped files/directories.
+  function snapshotWorkspaceDrop(transfer) {
+    const items=Array.from(transfer.items||[]).filter(item=>item.kind==='file');
+    if(!items.length)throw Error('No readable files or folders. Use the Upload menu to select them.');
+    const entries=items.map(item=>item.webkitGetAsEntry?.());
+    if(entries.some(entry=>!entry))throw Error('This browser cannot read dropped folders. Use Upload Files or Upload Folder instead.');
+    const directoryNames=new Set();
+    for(const entry of entries)if(entry.isDirectory){
+      if(directoryNames.has(entry.name))throw Error('Two dropped folders have the same name. Upload them separately.');
+      directoryNames.add(entry.name);
+    }
+    return entries;
+  }
+
+  async function readWorkspaceDrop(entries,isCurrent=()=>true) {
+    const records=[];
+    // Iterative traversal avoids stack growth; readEntries must be called
+    // repeatedly because Chromium can return directory children in batches.
+    const queue=entries.map(entry=>({entry,path:entry.name}));
+    for(let i=0;i<queue.length;i++){
+      if(!isCurrent())throw Error('Workspace changed. Upload cancelled.');
+      const {entry,path}=queue[i];
+      if(entry.isFile){
+        const file=await new Promise((resolve,reject)=>entry.file(resolve,reject));
+        records.push({file,path});
+      }else if(entry.isDirectory){
+        records.push({file:null,path});
+        const reader=entry.createReader();
+        while(true){
+          if(!isCurrent())throw Error('Workspace changed. Upload cancelled.');
+          const children=await new Promise((resolve,reject)=>reader.readEntries(resolve,reject));
+          if(!children.length)break;
+          for(const child of children)queue.push({entry:child,path:path+'/'+child.name});
+        }
+      }else throw Error('An item could not be read. Use the Upload menu to select it.');
+    }
+    return records;
+  }
+
+  function workspaceExternalDrop(transfer){
+    const types=Array.from(transfer?.types||[]);
+    return types.includes('Files')&&!types.includes('application/x-luqtech-workspace-item');
+  }
+
+  function setWorkspaceUploadControls(page,busy){
+    for(const id of ['workspaceFileInput','workspaceFolderInput','workspaceUploadBtn']){
+      const control=page?.querySelector('#'+id);if(control)control.disabled=busy;
+    }
+    const button=page?.querySelector('#workspaceUploadBtn');
+    if(!busy&&button)button.textContent='＋ Upload ▾';
+    workspaceSelectionRefresh?.();
+  }
+
+  function closeWorkspaceUploadMenu(page=mainContent?.querySelector('.workspace-page')){
+    const menu=page?.querySelector('#workspaceUploadMenu');
+    const button=page?.querySelector('#workspaceUploadBtn');
+    if(menu)menu.hidden=true;
+    button?.setAttribute('aria-expanded','false');
+  }
+
+  function bindWorkspaceUploadMenu(page,folderId,canManage){
+    const button=page.querySelector('#workspaceUploadBtn');
+    const menu=page.querySelector('#workspaceUploadMenu');
+    const wrap=page.querySelector('.workspace-upload-wrap');
+    const fileInput=page.querySelector('#workspaceFileInput');
+    const folderInput=page.querySelector('#workspaceFolderInput');
+    if(!button||!menu||!wrap||!fileInput||!folderInput)return;
+    const valid=()=>page.isConnected&&folderId===activeWorkspaceFolderId&&canManage&&Boolean(workspaceWritableUploadFolder(folderId));
+    const open=()=>{
+      if(!valid()||workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)return;
+      menu.hidden=false;
+      const rect=wrap.getBoundingClientRect();
+      const left=Math.max(8,Math.min(rect.right-menu.offsetWidth,window.innerWidth-menu.offsetWidth-8));
+      menu.style.left=(left-rect.left)+'px';
+      menu.style.right='auto';
+      button.setAttribute('aria-expanded','true');
+    };
+    button.addEventListener('click',()=>{if(menu.hidden)open();else closeWorkspaceUploadMenu(page);});
+    menu.querySelector('[data-upload-choice="files"]').addEventListener('click',()=>{
+      if(!valid()||workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)return;
+      closeWorkspaceUploadMenu(page);fileInput.click();
+    });
+    menu.querySelector('[data-upload-choice="folder"]').addEventListener('click',()=>{
+      if(!valid()||workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)return;
+      closeWorkspaceUploadMenu(page);
+      if(!('webkitdirectory' in folderInput)){window.alert('Folder selection is not supported in this browser. Use Microsoft Edge or Chrome.');return;}
+      folderInput.click();
+    });
+    fileInput.addEventListener('change',event=>uploadWorkspaceFiles(event,page,folderId,canManage));
+    folderInput.addEventListener('change',event=>uploadWorkspaceFiles(event,page,folderId,canManage,true));
+    bindWorkspaceContentDrop(page,folderId,canManage);
+  }
+
+  // Only content management permission authorizes uploads. Tree/settings
+  // management alone is not sufficient, and cached permissions are advisory:
+  // both existing write endpoints independently recheck ownership and access.
+  function workspaceWritableUploadFolder(id){
+    if(!canWriteWorkspace()||!Number.isSafeInteger(id)||id<=0)return null;
+    return customMenus.find(m=>Number(m.id)===id&&m.menu_type==='folder'&&m.can_manage_content===true)||null;
+  }
+
+  function resolveWorkspaceUploadDrop(element,zone,originId){
+    if(!element)return null;
+    if(zone.contains(element)){
+      const row=element.closest?.('[data-workspace-folder-row]');
+      // A folder row is an explicit destination, even if access is denied.
+      // Never redirect a rejected child drop into its writable parent.
+      return row?{id:Number(row.dataset.workspaceFolderRow),row}:{id:originId,row:null};
+    }
+    const sidebarRow=element.closest?.('[data-workspace-upload-folder-id]');
+    if(sidebarRow&&!element.closest?.('.custom-menu-actions,.custom-menu-item-dropdown')){
+      return {id:Number(sidebarRow.dataset.workspaceUploadFolderId),row:sidebarRow};
+    }
+    return null;
+  }
+
+  function bindWorkspaceContentDrop(page,folderId,canManage){
+    workspaceDropBinding?.abort();
+    const zone=page.querySelector('#workspaceDropZone');
+    const overlay=page.querySelector('#workspaceDropOverlay');
+    const message=page.querySelector('#workspaceDropMessage');
+    if(!zone||!overlay)return;
+    const binding=new AbortController();
+    workspaceDropBinding=binding;
+    const options={capture:true,signal:binding.signal};
+    let highlighted=null;
+    const showBackground=show=>{
+      overlay.hidden=!show;
+      if(message)message.hidden=!show;
+    };
+    const clear=()=>{
+      showBackground(false);
+      highlighted?.classList.remove('is-upload-drop-target');
+      highlighted=null;
+    };
+    binding.signal.addEventListener('abort',clear,{once:true});
+    routeLifetime.signal.addEventListener('abort',()=>binding.abort(),{once:true,signal:binding.signal});
+    const current=()=>!binding.signal.aborted&&page.isConnected&&folderId===activeWorkspaceFolderId&&!setupMode();
+    const allowed=destination=>Boolean(destination&&current()&&!workspaceUploadBusy&&!workspaceDeleteBusy&&!workspacePasteBusy&&
+      (destination.id!==folderId||canManage)&&workspaceWritableUploadFolder(destination.id));
+    const resolve=element=>resolveWorkspaceUploadDrop(element,zone,folderId);
+    // Capture external drops before internal Luqtech folder-row move handlers.
+    document.addEventListener('dragover',event=>{
+      if(!current()||!workspaceExternalDrop(event.dataTransfer)){clear();return;}
+      event.preventDefault();
+      const destination=resolve(event.target);
+      const accept=allowed(destination);
+      event.dataTransfer.dropEffect=accept?'copy':'none';
+      if(!accept){clear();return;}
+      closeWorkspaceUploadMenu(page);
+      if(highlighted!==destination.row){
+        highlighted?.classList.remove('is-upload-drop-target');
+        highlighted=destination.row;
+        highlighted?.classList.add('is-upload-drop-target');
+      }
+      showBackground(!destination.row);
+    },options);
+    document.addEventListener('dragleave',event=>{
+      const next=resolve(event.relatedTarget);
+      if(!allowed(next)||next.row!==highlighted)clear();
+    },options);
+    document.addEventListener('dragend',clear,options);
+    document.addEventListener('keydown',event=>{if(event.key==='Escape')clear();},options);
+    window.addEventListener('blur',clear,{signal:binding.signal});
+    window.addEventListener('pagehide',clear,{signal:binding.signal});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();},options);
+    document.addEventListener('drop',async event=>{
+      clear();
+      if(!current()||!workspaceExternalDrop(event.dataTransfer))return;
+      event.preventDefault();event.stopPropagation();
+      // Resolve again at drop time, not from a stale hover or another row.
+      const destination=resolve(event.target);
+      if(!allowed(destination))return;
+      const destinationId=destination.id;
+      const target=workspaceWritableUploadFolder(destinationId);
+      // Freeze the exact target while traversing directories asynchronously.
+      const valid=()=>current()&&Boolean(workspaceWritableUploadFolder(destinationId));
+      closeWorkspaceUploadMenu(page);
+      let records;
+      workspaceUploadBusy=true;setWorkspaceUploadControls(page,true);
+      setWorkspaceUploadStatus(page,'Reading selected files and folders for '+target.menu_name+'…',false,{active:true,total:0,done:0});
+      try{
+        const entries=snapshotWorkspaceDrop(event.dataTransfer);
+        records=await readWorkspaceDrop(entries,valid);
+        if(!valid())throw Error('Workspace changed or destination is no longer writable. No items were uploaded.');
+      }catch(error){
+        records=null;
+        setWorkspaceUploadStatus(page,error.message||'Unable to read dropped items.',true);
+      }finally{
+        workspaceUploadBusy=false;
+        setWorkspaceUploadControls(mainContent?.querySelector('.workspace-page'),false);
+      }
+      if(records?.length&&valid())await uploadWorkspaceSelection(records,page,destinationId,true,false,folderId);
+      else if(records&&!records.length)setWorkspaceUploadStatus(page,'No readable files or folders. Nothing was uploaded.',true);
+    },options);
+  }
+
+  async function createImportedWorkspaceFolder(parentId,scope,name) {
+    const response=await fetch('/api/sidebar/add',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(quickFolderPayload({id:parentId,menu_scope:scope},name))
+    });
+    let result;
+    try{result=await response.json();}catch{}
+    if(!response.ok||result?.success!==true)throw Error(result?.message||'Unexpected folder creation response (HTTP '+response.status+').');
+    const id=Number(result.menu_id);
+    if(!Number.isSafeInteger(id)||id<=0)throw Error('Folder creation ID unavailable. Update routes/sidebar.js and restart Node.js. Check for a created folder before retrying.');
+    return id;
+  }
+
+  async function uploadWorkspaceFiles(event,page,folderId,canManage,directory=false) {
+    const input=event.target;
+    const files=Array.from(input.files||[]);
+    input.value='';
+    if(!files.length)return;
+    const records=files.map(file=>({file,path:directory?file.webkitRelativePath:file.name}));
+    return uploadWorkspaceSelection(records,page,folderId,canManage,directory);
+  }
+
+  async function uploadWorkspaceSelection(records,page,folderId,canManage,singleRoot=false,originFolderId=folderId){
+    const panel=mainContent;
+    const current=()=>panel===mainContent&&panel.isConnected&&page.isConnected&&
+      originFolderId===activeWorkspaceFolderId&&!setupMode();
+    if(!records.length||workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy||!canManage||!current()||!canWriteWorkspace())return;
+
+    const target=workspaceWritableUploadFolder(folderId);
+    if(!target)return;
+    let plan;
+    try{
+      plan=planWorkspaceUploadEntries(records,customMenus.filter(m=>Number(m.parent_id)===folderId).map(m=>m.menu_name),singleRoot);
+      if(plan.directories.length&&!['company','personal'].includes(target.menu_scope))throw Error('Invalid folder ownership.');
+    }catch(error){setWorkspaceUploadStatus(page,error.message,true);return;}
+    const documents=plan.documents;
+    workspaceUploadBusy=true;
+    closeWorkspaceUploadMenu(page);
+    setWorkspaceUploadControls(page,true);
+    const button=page.querySelector('#workspaceUploadBtn');
+    const failed=[],unconfirmed=[];
+    const folderIds=new Map(),createdIds=new Set();
+    let uploaded=0,attempted=0,stopReason='',folderCreationStarted=false;
+    const total=documents.length;
+    const writable=()=>Boolean(workspaceWritableUploadFolder(folderId));
+    const progress=(active=true)=>({active,total:total+plan.directories.length,done:uploaded+folderIds.size,destination:target.menu_name});
+    const report=message=>setWorkspaceUploadStatus(page,message,false,progress());
+    try{
+      if(plan.directories.length){
+        for(const dir of plan.directories){
+          if(!current()){stopReason='Workspace changed. Remaining folders and files were not uploaded.';break;}
+          if(!writable()){stopReason='Folder is no longer writable.';break;}
+          const parentId=dir.parentKey===null?folderId:folderIds.get(dir.parentKey);
+          if(!parentId){stopReason='Parent folder could not be created.';break;}
+          if(button)button.textContent=`Creating ${folderIds.size+1}/${plan.directories.length}…`;
+          report(`Creating folder ${folderIds.size+1} of ${plan.directories.length}: ${dir.key}`);
+          folderCreationStarted=true;
+          try{
+            const createdId=await createImportedWorkspaceFolder(parentId,target.menu_scope,dir.name);
+            if(createdId===folderId||createdIds.has(createdId))throw Error('Invalid folder ID returned by server.');
+            folderIds.set(dir.key,createdId);createdIds.add(createdId);
+            report(`Created ${folderIds.size} of ${plan.directories.length} folder(s).`);
+          }catch(error){
+            stopReason='Folder creation stopped at "'+dir.key+'": '+error.message+' Check the folder before retrying.';
+            break;
+          }
+        }
+      }
+      for(const {file,parentKey,label} of documents){
+        if(stopReason)break;
+        // Never redirect pending files to a different folder or continue
+        // submitting requests after navigation/permission downgrade.
+        if(!current()){stopReason='Workspace changed. Remaining files were not uploaded.';break;}
+        if(!writable()){stopReason='Folder is no longer writable.';break;}
+        const uploadId=parentKey===null?folderId:folderIds.get(parentKey);
+        if(!uploadId){stopReason='Destination folder could not be created.';break;}
+        attempted++;
+        if(button)button.textContent=`Uploading ${attempted}/${total}…`;
+        report(`Uploading ${attempted} of ${total}: ${label}`);
+        if(file.size>25*1024*1024){
+          failed.push(`${label}: Exceeds the 25 MB per-file limit.`);
+          continue;
+        }
+        // Keep the existing single-file endpoint and all server-side checks.
+        // Only one request is in flight, so large batches do not flood Railway.
+        try{
+          const formData=new FormData();
+          formData.append('workspace_file',file);
+          const response=await fetch(`/api/workspace/${uploadId}/upload`,{method:'POST',body:formData});
+          let result;
+          try{result=await response.json();}catch{}
+          if(response.ok&&result?.success===true){uploaded++;report(`Uploaded ${uploaded} of ${total} file(s).`);continue;}
+          const message=typeof result?.message==='string'?result.message:`HTTP ${response.status}: unexpected server response.`;
+          if(response.ok||(!result&&response.status>=500)){
+            unconfirmed.push(`${label}: ${message}`);
+          }else{
+            failed.push(`${label}: ${message}`);
+          }
+          // File-specific validation errors do not block other selected files.
+          // Stop on auth, billing, server or unknown failures; never retry
+          // an ambiguous request that might already have saved a document.
+          if(![400,413,415,422].includes(response.status)){
+            stopReason='Upload queue stopped after a server or access error.';break;
+          }
+        }catch{
+          unconfirmed.push(`${label}: Connection interrupted; check the folder before retrying.`);
+          stopReason='Upload queue stopped after a connection error.';break;
+        }
+      }
+      const remaining=total-attempted;
+      const lines=[`Uploaded ${uploaded} of ${total} file(s).`];
+      if(failed.length)lines.push(`Failed (${failed.length}):`,...failed);
+      if(unconfirmed.length)lines.push(`Unconfirmed (${unconfirmed.length}) — check the folder before retrying:`,...unconfirmed);
+      if(remaining)lines.push(`Not uploaded (${remaining}):`,...documents.slice(attempted).map(doc=>doc.label));
+      if(plan.directories.length)lines.unshift(`${plan.rootNames.length===1?'Folder':'Folders'}: ${plan.rootNames.join(', ')} — created ${folderIds.size} of ${plan.directories.length} folder(s).`);
+      if(stopReason)lines.push(stopReason);
+      let sidebarError=false;
+      if(folderCreationStarted){
+        try{await loadCustomMenus();}catch{sidebarError=true;lines.push('Folder tree refresh failed. Refresh the page to update the sidebar.');}
+      }
+      const isError=uploaded!==total||sidebarError||Boolean(stopReason);
+      // Reload once, only if the original page is still open.
+      if(current()&&folderId===originFolderId&&(uploaded||unconfirmed.length||folderCreationStarted)){
+        try{await loadWorkspaceFolder(folderId);}catch{
+          lines.push('Workspace refresh failed. Refresh the page to see saved items.');
+          sidebarError=true;
+        }
+      }
+      setWorkspaceUploadStatus(page,lines.join('\n'),isError||sidebarError,progress(false));
+    }finally{
+      workspaceUploadBusy=false;
+      // Rendering during a batch can replace the original controls.
+      // Unlock the current controls, without changing their permission checks.
+      setWorkspaceUploadControls(mainContent?.querySelector('.workspace-page'),false);
     }
   }
+
+  document.getElementById('workspaceDeleteDismiss')?.addEventListener('click',()=>{
+    if(!workspaceDeleteBusy)document.getElementById('workspaceDeletePanel').hidden=true;
+  });
+
+  document.getElementById('workspaceUploadDismiss')?.addEventListener('click',()=>{
+    if(!workspaceUploadBusy)document.getElementById('workspaceUploadPanel').hidden=true;
+  });
+  document.addEventListener('pointerdown',event=>{
+    if(!event.target.closest?.('.workspace-upload-wrap'))closeWorkspaceUploadMenu();
+  });
+  document.addEventListener('keydown',event=>{
+    const page=mainContent?.querySelector('.workspace-page');
+    const menu=page?.querySelector('#workspaceUploadMenu');
+    if(event.key==='Escape'&&menu&&!menu.hidden){
+      event.preventDefault();closeWorkspaceUploadMenu(page);page.querySelector('#workspaceUploadBtn')?.focus();
+    }
+  });
 
   function expandedFoldersKey() {
     return 'luqtech-expanded-folders:' + currentUser?.id + ':' + (currentUser?.company_id || 'personal');
@@ -1023,6 +2491,7 @@
         }
         const row = document.createElement('div');
         row.className = 'custom-menu-row';
+        if(menu.menu_type==='folder')row.dataset.workspaceUploadFolderId=String(menu.id);
 
         const button = document.createElement('button');
         button.type = 'button';
@@ -1125,7 +2594,7 @@
         dropdown.addEventListener('click', event => event.stopPropagation());
         dropdown.append(edit, remove);
         actions.append(more, dropdown);
-        if(menu.can_manage) row.appendChild(actions);
+        if(canWriteWorkspace()&&(menu.can_manage||canEditContentFolder(menu))) row.appendChild(actions);
         wrapper.appendChild(row);
 
 
@@ -1165,14 +2634,11 @@
         event.preventDefault();
         event.stopPropagation();
         try {
-          const response = await fetch(`/api/sidebar/move/${Number(payload.id)}`, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ parent_id: null })
-          });
-          const result = await response.json();
-          if (!response.ok || !result.success) throw new Error(result.message || 'Pemindahan folder gagal.');
-          await loadCustomMenus();
-          if (activeWorkspaceFolderId) await loadWorkspaceFolder(activeWorkspaceFolderId);
+          const folder=customMenus.find(m=>String(m.id)===String(payload.id));
+          if(await requestFolderMove(folder,null)){
+            await refreshAfterFolderMove(null);
+            setWorkspaceStatus('Folder berjaya dipindahkan.');
+          }
         } catch (error) {
           setWorkspaceStatus(error.message || 'Gagal memindahkan folder.', true);
         }
@@ -1180,7 +2646,8 @@
     }
   }
 
-  async function deleteCustomMenu(menu) {
+  async function deleteCustomMenu(menu, folderOnly = false) {
+    if(!canWriteWorkspace())return;
     const panel = mainContent;
     const hasChildren = customMenus.some(
       item => Number(item.parent_id) === Number(menu.id)
@@ -1206,7 +2673,7 @@
 
     try {
       const response = await fetch(
-        `/api/sidebar/delete/${menu.id}`,
+        `/api/sidebar/${folderOnly?'folder-delete':'delete'}/${menu.id}`,
         { method: 'DELETE' }
       );
 
@@ -1237,6 +2704,8 @@
 
           navigate(defaultAction(), true);
         }
+      }else if(panel.isConnected&&parentFolderId&&Number(activeWorkspaceFolderId)===parentFolderId){
+        await loadWorkspaceFolder(parentFolderId);
       }
     } catch (error) {
       window.alert(error.message);
@@ -1359,13 +2828,85 @@
     });
   }
 
+  async function refreshWorkspaceAfterPropertiesSave(panel, page, folderId) {
+    if(!panel.isConnected||panel!==mainContent||setupMode()||folderId==null||folderId!==activeWorkspaceFolderId)return;
+    if(!customMenus.some(m=>Number(m.id)===Number(folderId))){
+      activeWorkspaceFolderId=null;
+      mainContent.textContent='Folder is no longer visible.';
+      return;
+    }
+    if(page?.isConnected)await loadWorkspaceFolder(folderId);
+  }
+
   customForm?.addEventListener('submit', async event => {
     event.preventDefault();
     const panel=mainContent;
     const savedMenuId=editingMenuId;
+    const savedWorkspacePage=panel.querySelector('.workspace-page');
+    const savedWorkspaceFolderId=activeWorkspaceFolderId;
     customMessage.textContent = '';
     const formData = new FormData(customForm);
     const payload = Object.fromEntries(formData.entries());
+    if(!canWriteWorkspace()||movingFolder)return;
+    if(movePending()){
+      const record=editingRecord;
+      const onSave=afterFolderSave;
+      const destinationId=customParent.value===''?null:Number(customParent.value);
+      movingFolder=true;
+      customSaveButton.disabled=true;
+      setParentDisabled(true);
+      try{
+        if(await requestFolderMove(record,destinationId,true)){
+          if(editingRecord===record&&editingMenuId===savedMenuId)hideCustomModal();
+          await refreshAfterFolderMove(destinationId);
+          if(panel.isConnected&&onSave)onSave();
+          setWorkspaceStatus('Folder berjaya dipindahkan.');
+        }
+      }catch(error){
+        if(panel.isConnected)customMessage.textContent=error.message;
+        if(customBackdrop.hidden)window.alert(error.message);
+      }finally{
+        movingFolder=false;
+        customSaveButton.disabled=false;
+        setParentDisabled(Boolean(creationParent||(editingMenuId&&!canChooseMove())));
+      }
+      return;
+    }
+    // Location is changed only through the checked move operation above.
+    if(editingMenuId)delete payload.parent_id;
+    if(editingContentOnly){
+      if(customSaveButton?.disabled)return;
+      const details={menu_name:payload.menu_name};
+      if(payload.menu_icon)details.menu_icon=payload.menu_icon;
+      try{
+        if(customSaveButton)customSaveButton.disabled=true;
+        const response=await fetch(`/api/sidebar/update/${savedMenuId}`,{
+          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(details)
+        });
+        const result=await response.json();
+        if(!response.ok||!result.success)throw Error(result.message||'Gagal mengemaskini folder.');
+        await loadCustomMenus(()=>panel.isConnected);
+        if(!panel.isConnected)return;
+        if(editingContentOnly&&editingMenuId===savedMenuId)hideCustomModal();
+        await refreshWorkspaceAfterPropertiesSave(panel,savedWorkspacePage,savedWorkspaceFolderId);
+      }catch(error){
+        if(panel.isConnected)customMessage.textContent=error.message;
+      }finally{
+        if(customSaveButton)customSaveButton.disabled=false;
+      }
+      return;
+    }
+    // Disabled selects in contextual New Folder are not present in FormData.
+    if(creationParent){
+      payload.menu_scope=creationParent.menu_scope;
+      payload.parent_id=String(creationParent.id);
+      payload.menu_type='folder';
+    }
+    if(delegatedCreation()){
+      payload.menu_type='folder';
+      payload.permission_mode='inherit';
+      if(!payload.parent_id){customMessage.textContent='Pilih folder induk yang anda boleh manage.';return;}
+    }
     const isEditing = editingMenuId !== null;
     if (isEditing) {
       const existingMenu = editingRecord;
@@ -1403,7 +2944,13 @@
       if (!panel.isConnected) return;
       const onSave=afterFolderSave;hideCustomModal();
       if(onSave)onSave();
-      if(activeWorkspaceFolderId && !customMenus.some(m=>String(m.id)===String(activeWorkspaceFolderId))){activeWorkspaceFolderId=null;mainContent.textContent='Folder is no longer visible.';}
+      if(!isEditing&&payload.parent_id){
+        const parentId=Number(payload.parent_id);
+        const wrapper=document.querySelector('.custom-menu-item[data-menu-id="'+parentId+'"]');
+        if(wrapper){wrapper.classList.add('is-open');wrapper.querySelector(':scope > .custom-menu-row .custom-menu-chevron-btn')?.setAttribute('aria-expanded','true');saveExpandedFolders();}
+        if(Number(activeWorkspaceFolderId)===parentId)await loadWorkspaceFolder(parentId);
+      }
+      if(isEditing)await refreshWorkspaceAfterPropertiesSave(panel,savedWorkspacePage,savedWorkspaceFolderId);
     } catch (error) {
       customMessage.textContent = error.message;
     }
@@ -1504,6 +3051,7 @@
   }
 
   async function renderRoute(initial = false) {
+    closeWorkspaceContextMenu();
     const oldPanel = mainContent;
     mainContent = oldPanel.cloneNode(false);
     oldPanel.replaceWith(mainContent);
@@ -1631,7 +3179,7 @@
         currentUser = user;
         sessionMarker = data.session?.sessionMarker;
         window.luqSessionMonitor.start(data.session);
-        if (user.is_admin && user.company_id) { const companyOption = document.createElement('option'); companyOption.value='company'; companyOption.textContent='Company – Milik syarikat'; customScope?.appendChild(companyOption); }
+        syncCreationScopes();
         const name = user.fullname || 'Pengguna';
         const nameEl = document.getElementById('user-name');
         const roleEl = document.getElementById('user-role');

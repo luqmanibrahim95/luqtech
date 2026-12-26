@@ -78,12 +78,15 @@ test('HTTP access checks hold for direct API requests, admin and member, billing
     assert.equal((await request('POST','/planning-tasks','member')).status,200);
     assert.equal((await request('POST','/planning-tasks','other')).status,402);
     assert.equal((await request('GET','/workspace/download/1','unassigned')).status,402);
+    assert.equal((await request('POST','/workspace/1/download-entries','guest')).status,401);
+    assert.equal((await request('POST','/workspace/1/download-entries','member')).status,200);
     assert.equal((await request('POST','/register-company','unassigned')).status,200);
     assert.equal((await request('POST','/register-company','admin')).status,409);
     current={status:'none'};
     assert.equal((await request('POST','/update-company','admin')).status,200);
     assert.equal((await request('POST','/update-company','member')).status,402);
     assert.equal((await request('GET','/procedures/list','admin')).status,402);
+    assert.equal((await request('POST','/workspace/1/download-entries','admin')).status,402);
     assert.equal((await request('POST','/billing/refresh','admin')).status,200);
     assert.equal((await request('GET','/profile','member')).status,200);
     assert.equal((await (await request('GET','/access/status','member')).json()).mode,'setup');
@@ -92,6 +95,9 @@ test('HTTP access checks hold for direct API requests, admin and member, billing
     current={...active,status:'past_due',access_past_due_since:NOW-GRACE_SECONDS};
     assert.equal((await request('GET','/workspace/download/1','member')).status,200);
     assert.equal((await request('HEAD','/workspace/download/1','member')).status,200);
+    assert.equal((await request('POST','/workspace/1/download-entries','member')).status,200);
+    assert.equal((await request('POST','/workspace/1/download-entries/extra','member')).status,402);
+    assert.equal((await request('POST','/workspace/1/copy-entries','member')).status,402);
     for(const [method,path] of [['POST','/workspace/1/upload'],['DELETE','/workspace/items/1'],['PATCH','/planning-tasks/1'],['PUT','/forms/update/1'],['POST','/approve-request'],['POST','/org-chart/save-org-info'],['GET','/unknown-new-api']]){
       assert.equal((await request(method,path,'admin')).status,402,path);
     }

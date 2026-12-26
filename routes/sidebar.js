@@ -5,10 +5,15 @@ const pool = require('../db/db');
 const access = require('./workspace_access');
 const roles = require('../utils/company_roles');
 const {lockCompany}=require('../utils/billing_admins');
-async function lockCurrentAdmin(c,user){
+async function lockCompanyActor(c,user){
   await lockCompany(c,user.company_id);
   const [[actor]]=await c.query("SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? AND company_id=? FOR UPDATE",[user.id,user.company_id]);
-  if(!roles.eligible(actor)||!roles.admin(actor))throw roles.error(403,'Current administrator permission required.');
+  if(!roles.eligible(actor))throw roles.error(403,'Current company membership required.');
+  return actor;
+}
+async function lockCurrentAdmin(c,user){
+  const actor=await lockCompanyActor(c,user);
+  if(!roles.admin(actor))throw roles.error(403,'Current administrator permission required.');
 }
 
 // =====================================
@@ -128,7 +133,7 @@ router.post('/add', async (req, res) => {
 
         if (
             !['company', 'personal'].includes(menu_scope) ||
-            !menu_name ||
+            typeof menu_name !== 'string' ||
             !menu_name.trim() ||
             menu_name.trim().length > 100
         ) {
@@ -138,43 +143,22 @@ router.post('/add', async (req, res) => {
             });
         }
 
-        if (menu_scope === 'company') {
-
-            if (!isAdmin(user) || !user.company_id) {
-                return res.status(403).json({
-                    success: false,
-                    message: 'Hanya admin boleh tambah Company Menu.'
-                });
-            }
-
+        if (menu_scope === 'company' && !user.company_id) {
+            return res.status(403).json({ success: false, message: 'Company membership required.' });
         }
 
         const finalType = menu_type || 'module';
-        const parentId = parent_id ? Number(parent_id) : null;
+        const parentId = parent_id == null || parent_id === '' ? null : Number(parent_id);
 
         if (!['module', 'link', 'folder'].includes(finalType)) {
-            return res.status(400).json({
-                success: false,
-                message: 'Jenis menu tidak sah.'
-            });
+            return res.status(400).json({ success: false, message: 'Jenis menu tidak sah.' });
         }
 
-        if (parentId !== null) {
-            if (!Number.isSafeInteger(parentId) || parentId <= 0) {
-                return res.status(400).json({ success: false, message: 'Folder induk tidak sah.' });
-            }
-            const [parentRows] = await pool.query(
-                `SELECT * FROM sidebar_menus WHERE id = ? AND menu_type = 'folder' AND menu_scope = ? AND is_active = 1`,
-                [parentId, menu_scope]
-            );
-            if (!parentRows.length || !await canManageMenu(user, parentRows[0])) {
-                return res.status(400).json({ success: false, message: 'Folder induk tidak dijumpai.' });
-            }
-            const parent = parentRows[0];
-            if ((menu_scope === 'company' && Number(parent.company_id) !== Number(user.company_id)) ||
-                (menu_scope === 'personal' && Number(parent.user_id) !== Number(user.id))) {
-                return res.status(403).json({ success: false, message: 'Folder induk bukan milik menu ini.' });
-            }
+        if (parentId !== null && (
+            !['number','string'].includes(typeof parent_id) ||
+            !Number.isSafeInteger(parentId) || parentId <= 0
+        )) {
+            return res.status(400).json({ success: false, message: 'Folder induk tidak sah.' });
         }
 
         const finalUrl = target_url || null;
@@ -185,22 +169,44 @@ router.post('/add', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Folder tidak memerlukan URL.' });
         }
 
-        if (finalUrl &&
-            !finalUrl.startsWith('/') &&
-            !/^https?:\/\//i.test(finalUrl)) {
+        if (finalUrl && !isValidMenuUrl(finalUrl)) {
             return res.status(400).json({
                 success: false,
                 message: 'URL tidak sah.'
             });
         }
 
+        let createdMenuId;
         const c=await pool.getConnection();
         try{
         await c.beginTransaction();
-        if(menu_scope==='company')await lockCurrentAdmin(c,user);
-        if(parentId!=null&&!await access.manageable(c,user,parentId))throw roles.error(403,'Parent folder access changed.');
+        // Recheck current membership and permission inside the company transaction.
+        // Content managers may add inherited folders, never configure company menus.
+        const actor=menu_scope==='company'?await lockCompanyActor(c,user):user;
+        const delegated=menu_scope==='company'&&!roles.admin(actor);
+        if(delegated&&(parentId===null||finalType!=='folder')) {
+            throw roles.error(403,'Only administrators may create root company menus or company links/modules.');
+        }
+        if(delegated&&req.body.permission_mode!=null&&req.body.permission_mode!=='inherit'){
+            throw roles.error(403,'Company subfolders created by users must inherit parent permissions.');
+        }
+        if(parentId!==null){
+            const ownerColumn=menu_scope==='company'?'company_id':'user_id';
+            const ownerId=menu_scope==='company'?actor.company_id:actor.id;
+            const [[parent]]=await c.query(
+                `SELECT * FROM sidebar_menus WHERE id = ? AND menu_type = 'folder' AND menu_scope = ? AND is_active = 1 AND ${ownerColumn} = ? FOR UPDATE`,
+                [parentId,menu_scope,ownerId]
+            );
+            if(!parent)throw roles.error(403,'Folder induk tidak dijumpai atau tiada akses.');
+            const permitted=delegated
+                ? await access.contentManageable(c,actor,parentId)
+                : await access.manageable(c,actor,parentId);
+            if(!permitted)throw roles.error(403,'Manage permission required for the parent folder.');
+        }
         let cfg,mg,permissionMode;try{
-        permissionMode=access.permissionMode(menu_scope,parentId,req.body);
+        permissionMode=delegated?'inherit':access.permissionMode(menu_scope,parentId,req.body);
+        // Never persist policy supplied by a delegated content manager.
+
         cfg=await access.config(c,user,menu_scope,permissionMode==='inherit'?{}:req.body);
         mg=await access.management(c,user,menu_scope,permissionMode==='inherit'?{}:req.body);
         await access.validateManagers(c,user,{id:'new',parent_id:parentId,menu_scope,company_id:user.company_id,permission_mode:permissionMode,menu_type:finalType,is_active:1,manage_mode:mg[0],manage_targets:mg[1]});}catch(e){throw roles.error(400,e.message);}
@@ -249,10 +255,12 @@ router.post('/add', async (req, res) => {
 
         if(menu_scope==='company')await roles.audit(c,user.company_id,user.id,null,'workspace_permissions_created',{folder_id:insert.insertId,permission_mode:permissionMode,visibility:cfg[0],viewers:cfg[1],manage_mode:mg[0],managers:mg[1]});
         await c.commit();
+        createdMenuId=insert.insertId;
         }catch(e){await c.rollback().catch(()=>{});throw e;}finally{c.release();}
 
         res.json({
             success: true,
+            menu_id: createdMenuId,
             message: 'Menu berjaya ditambah.'
         });
 
@@ -275,6 +283,81 @@ router.post('/add', async (req, res) => {
 // =====================================
 async function canManageMenu(user, menu) { return access.manageable(pool,user,menu.id); }
 
+// Limited company-folder operations for selected content managers.
+// Re-read membership and effective access inside the transaction; never grant
+// folder configuration rights, and never operate on links, personal or foreign menus.
+async function withContentFolder(user, menu, operation, allowAdmin = false) {
+    if (!user.company_id || (!allowAdmin && isAdmin(user)) || menu.menu_scope !== 'company' ||
+        menu.menu_type !== 'folder' || !roles.same(user.company_id, menu.company_id)) {
+        throw roles.error(403, 'Tiada kebenaran mengurus folder ini.');
+    }
+    const c = await pool.getConnection();
+    try {
+        await c.beginTransaction();
+        const actor = await lockCompanyActor(c, user);
+        const [[folder]] = await c.query(
+            "SELECT * FROM sidebar_menus WHERE id = ? AND menu_type = 'folder' AND menu_scope = ? AND is_active = 1 AND company_id = ? FOR UPDATE",
+            [menu.id, 'company', actor.company_id]
+        );
+        if (!folder || !await access.contentManageable(c, actor, folder.id)) {
+            throw roles.error(403, 'Manage permission required for this folder.');
+        }
+        await operation(c, folder, actor);
+        await c.commit();
+    } catch (err) {
+        await c.rollback().catch(() => {});
+        throw err;
+    } finally {
+        c.release();
+    }
+}
+
+async function editContentFolder(user, menu, body) {
+    // Allowlist the exact editable fields. Reject attempted ownership, permission,
+    // parent, link, or type changes rather than silently applying a partial request.
+    if (!body || Array.isArray(body) || typeof body !== 'object' ||
+        Object.keys(body).some(key => !['menu_name', 'menu_icon'].includes(key))) {
+        throw roles.error(403, 'Only folder name and icon can be edited by content managers.');
+    }
+    if (typeof body.menu_name !== 'string' || !body.menu_name.trim() || body.menu_name.trim().length > 100 ||
+        (body.menu_icon !== undefined && (typeof body.menu_icon !== 'string' || !body.menu_icon || body.menu_icon.length > 80))) {
+        throw roles.error(400, 'Nama folder atau ikon tidak sah.');
+    }
+    await withContentFolder(user, menu, async (c, folder, actor) => {
+        const name = body.menu_name.trim();
+        const icon = body.menu_icon ?? folder.menu_icon;
+        const previous = { name: folder.menu_name, icon: folder.menu_icon };
+        await c.query("UPDATE sidebar_menus SET menu_name=?,menu_icon=? WHERE id=? AND company_id=? AND menu_scope='company'",
+            [name, icon, folder.id, actor.company_id]);
+        await roles.audit(c, actor.company_id, actor.id, null, 'workspace_folder_edited', {
+            folder_id: folder.id, previous, next: { name, icon }
+        });
+    });
+}
+
+async function deleteContentFolder(user, menu, allowAdmin = false) {
+    await withContentFolder(user, menu, async (c, folder, actor) => {
+        // Check every child/item, not just those the current user can see.
+        const [children] = await c.query('SELECT id FROM sidebar_menus WHERE parent_id=? LIMIT 1 FOR UPDATE', [folder.id]);
+        if (children.length) throw roles.error(409, 'Folder ini masih mempunyai submenu. Padam atau pindahkan submenu dahulu.');
+        const [items] = await c.query('SELECT id FROM workspace_items WHERE menu_id=? LIMIT 1 FOR UPDATE', [folder.id]);
+        if (items.length) throw roles.error(409, 'Folder ini masih mempunyai fail atau nota. Padam atau pindahkan item dahulu.');
+        // Re-enforce emptiness at the write: never cascade-delete a populated folder.
+        const [result] = await c.query(
+            `DELETE sm FROM sidebar_menus AS sm
+             LEFT JOIN sidebar_menus AS child ON child.parent_id=sm.id
+             LEFT JOIN workspace_items AS wi ON wi.menu_id=sm.id
+             WHERE sm.id=? AND sm.company_id=? AND sm.menu_scope='company' AND child.id IS NULL AND wi.id IS NULL`,
+            [folder.id, actor.company_id]
+        );
+        if (result.affectedRows !== 1) throw roles.error(409, 'Folder telah berubah atau tidak lagi kosong. Muat semula dan cuba lagi.');
+        await roles.audit(c, actor.company_id, actor.id, null, 'workspace_folder_deleted', {
+            folder_id: folder.id, name: folder.menu_name, parent_id: folder.parent_id
+        });
+    }, allowAdmin);
+}
+
+
 // =====================================
 // Helper: Validate URL
 // =====================================
@@ -289,6 +372,150 @@ function isValidMenuUrl(url) {
     return url.startsWith('/') ||
         /^https?:\/\//i.test(url);
 }
+
+// Context-menu delete always checks emptiness again inside a transaction.
+router.delete('/folder-delete/:id',async(req,res)=>{
+  let c;
+  try{
+    const user=await getCurrentUser(req);
+    if(!user)return res.sendStatus(401);
+    const id=Number(req.params.id);
+    if(!Number.isSafeInteger(id)||id<=0)throw roles.error(400,'Invalid folder ID.');
+    const [[folder]]=await pool.query('SELECT * FROM sidebar_menus WHERE id = ?',[id]);
+    if(!folder||folder.menu_type!=='folder')throw roles.error(404,'Folder not found.');
+    if(folder.menu_scope==='company')await deleteContentFolder(user,folder,true);
+    else{
+      if(folder.menu_scope!=='personal'||!roles.same(folder.user_id,user.id))throw roles.error(403,'Manage permission required.');
+      c=await pool.getConnection();await c.beginTransaction();
+      const [[actor]]=await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]);
+      if(!roles.eligible(actor))throw roles.error(403,'Account access required.');
+      const [[locked]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[id]);
+      if(!locked||locked.menu_scope!=='personal'||locked.menu_type!=='folder'||!await access.contentManageable(c,actor,id))
+        throw roles.error(403,'Manage permission required.');
+      const [result]=await c.query(`DELETE sm FROM sidebar_menus AS sm
+        LEFT JOIN sidebar_menus AS child ON child.parent_id=sm.id
+        LEFT JOIN workspace_items AS wi ON wi.menu_id=sm.id
+        WHERE sm.id=? AND sm.user_id=? AND sm.menu_scope='personal' AND child.id IS NULL AND wi.id IS NULL`,[id,user.id]);
+      if(result.affectedRows!==1)throw roles.error(409,'Folder is not empty or has changed. Move its contents first.');
+      await c.commit();
+    }
+    res.json({success:true});
+  }catch(e){if(c)await c.rollback().catch(()=>{});res.status(e.status||500).json({success:false,message:e.status?e.message:'Unable to delete folder.'});}
+  finally{if(c)c.release();}
+});
+
+// Narrow folder rename: never rewrite permissions, icon or ownership.
+router.put('/rename/:id', async(req,res)=>{
+  let c;
+  try{
+    const user=await getCurrentUser(req);
+    if(!user)return res.status(401).json({success:false,message:'Please sign in.'});
+    const id=Number(req.params.id),name=req.body?.menu_name;
+    if(!Number.isSafeInteger(id)||id<=0||typeof name!=='string'||!name.trim()||name.trim().length>100||
+       Object.keys(req.body||{}).some(key=>key!=='menu_name'))throw roles.error(400,'Invalid folder name.');
+    const [[initial]]=await pool.query('SELECT * FROM sidebar_menus WHERE id = ?',[id]);
+    if(!initial||initial.menu_type!=='folder')throw roles.error(404,'Folder not found.');
+    const company=initial.menu_scope==='company';
+    if(company?!roles.same(user.company_id,initial.company_id):initial.menu_scope!=='personal'||!roles.same(user.id,initial.user_id))
+      throw roles.error(403,'Manage permission required.');
+    c=await pool.getConnection();await c.beginTransaction();
+    let actor=user;
+    if(company)actor=await lockCompanyActor(c,user);
+    else {[[actor]]=await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]);if(!roles.eligible(actor))throw roles.error(403,'Account access required.');}
+    const [[folder]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[id]);
+    if(!folder||folder.menu_type!=='folder'||Number(folder.is_active)!==1||folder.menu_scope!==initial.menu_scope||
+       !await access.contentManageable(c,actor,id))throw roles.error(403,'Manage permission required.');
+    await c.query('UPDATE sidebar_menus SET menu_name=? WHERE id=?',[name.trim(),id]);
+    if(company)await roles.audit(c,actor.company_id,actor.id,null,'workspace_folder_renamed',{folder_id:id,previous:folder.menu_name,next:name.trim()});
+    await c.commit();res.json({success:true});
+  }catch(e){if(c)await c.rollback().catch(()=>{});res.status(e.status||500).json({success:false,message:e.status?e.message:'Unable to rename folder.'});}
+  finally{if(c)c.release();}
+});
+
+// Copy folders and notes/files into an independently stored tree. Never share file paths.
+router.post('/copy/:id',async(req,res)=>{
+  const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
+  const {planCopy,sourceFileStat,MAX_ITEMS,MAX_BYTES}=require('../utils/workspace_folder_copy');
+  const storage=path.join(__dirname,'..','storage','workspace');
+  let c,commitStarted=false,committed=false;
+  const newFiles=[];
+  try{
+    const user=await getCurrentUser(req);
+    if(!user)return res.sendStatus(401);
+    const id=Number(req.params.id),target=Number(req.body?.parent_id);
+    if(!Number.isSafeInteger(id)||id<=0||!Number.isSafeInteger(target)||target<=0)throw roles.error(400,'Invalid folder destination.');
+    const [[initial]]=await pool.query('SELECT * FROM sidebar_menus WHERE id = ?',[id]);
+    if(!initial||initial.menu_type!=='folder')throw roles.error(404,'Folder not found.');
+    const scope=initial.menu_scope,company=scope==='company';
+    if(company?!roles.same(user.company_id,initial.company_id):scope!=='personal'||!roles.same(user.id,initial.user_id))
+      throw roles.error(403,'Manage permission required.');
+    c=await pool.getConnection();await c.beginTransaction();
+    let actor=user;
+    if(company)actor=await lockCompanyActor(c,user);
+    else{[[actor]]=await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]);if(!roles.eligible(actor))throw roles.error(403,'Account access required.');}
+    const ownerColumn=company?'company_id':'user_id',ownerId=company?actor.company_id:actor.id;
+    const [rows]=await c.query(`SELECT * FROM sidebar_menus WHERE menu_scope = ? AND ${ownerColumn} = ? ORDER BY id FOR UPDATE`,[scope,ownerId]);
+    const ctx=await access.context(c,actor);
+    const plan=planCopy(ctx,rows,id,target);
+    const ids=plan.folders.map(m=>m.id);
+    // Include all rows, not only visible children; reject corrupt mixed ownership trees.
+    const [children]=await c.query('SELECT id FROM sidebar_menus WHERE parent_id IN (?) FOR UPDATE',[ids]);
+    if(children.some(m=>!ids.some(id=>String(id)===String(m.id))))throw roles.error(409,'Invalid mixed ownership folder tree.');
+    const [items]=await c.query('SELECT * FROM workspace_items WHERE menu_id IN (?) ORDER BY id FOR UPDATE',[ids]);
+    if(items.length>MAX_ITEMS)throw roles.error(413,'Folder copy exceeds the 1000-item limit.');
+    let bytes=0;
+    for(const item of items){
+      if(company?!roles.same(item.company_id,ownerId)||item.user_id!=null:!roles.same(item.user_id,ownerId)||item.company_id!=null)
+        throw roles.error(409,'Invalid item ownership.');
+      if(item.item_type==='file'){
+        const stat=await sourceFileStat(storage,item);
+        bytes+=stat.size;if(bytes>MAX_BYTES)throw roles.error(413,'Folder copy exceeds the 250 MB limit.');
+      }else if(item.item_type!=='note')throw roles.error(409,'Unsupported item type.');
+    }
+    const idMap=new Map();
+    let order=rows.reduce((max,m)=>Math.max(max,Number(m.sort_order)||0),0);
+    for(const folder of plan.folders){
+      const root=String(folder.id)===String(id),parent=root?target:idMap.get(String(folder.parent_id));
+      const [result]=await c.query(`INSERT INTO sidebar_menus
+        (company_id,user_id,parent_id,menu_scope,menu_name,menu_icon,menu_type,target_url,sort_order,access_visibility,access_targets,manage_mode,manage_targets,permission_mode)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [company?ownerId:null,company?null:ownerId,parent,scope,root?plan.name:folder.menu_name,folder.menu_icon||'folder','folder',null,++order,folder.access_visibility,folder.access_targets,folder.manage_mode,folder.manage_targets,folder.permission_mode||'custom']);
+      idMap.set(String(folder.id),result.insertId);
+    }
+    const newId=idMap.get(String(id));
+    if(company)await access.validateManagers(c,actor,{...plan.source,id:newId,parent_id:target});
+    for(const item of items){
+      let file=null;
+      if(item.item_type==='file'){
+        file=crypto.randomUUID()+path.extname(item.storage_path).slice(0,12);
+        const dest=path.join(storage,file);
+        await fs.copyFile(path.join(storage,item.storage_path),dest,require('node:fs').constants.COPYFILE_EXCL);
+        newFiles.push(dest);
+      }
+      const owner=[idMap.get(String(item.menu_id)),company?ownerId:null,company?null:ownerId];
+      // Match the original note/upload insert shapes so unused columns keep their DB defaults.
+      if(item.item_type==='note'){
+        await c.query(`INSERT INTO workspace_items
+          (menu_id,company_id,user_id,item_type,item_name,note_content) VALUES (?,?,?,'note',?,?)`,
+          [...owner,item.item_name,item.note_content]);
+      }else{
+        await c.query(`INSERT INTO workspace_items
+          (menu_id,company_id,user_id,item_type,item_name,file_name,mime_type,file_size,storage_path) VALUES (?,?,?,'file',?,?,?,?,?)`,
+          [...owner,item.item_name,item.file_name,item.mime_type,item.file_size,file]);
+      }
+    }
+    if(company)await roles.audit(c,actor.company_id,actor.id,null,'workspace_folder_copied',{source_id:id,folder_id:newId,parent_id:target,folders:plan.folders.length,items:items.length});
+    commitStarted=true;await c.commit();committed=true;
+    res.json({success:true,folder_id:newId,menu_name:plan.name});
+  }catch(e){
+    let rolledBack=false;
+    if(c)try{await c.rollback();rolledBack=true;}catch{}
+    // If commit outcome is uncertain, preserve files rather than leave committed rows broken.
+    if(rolledBack&&!commitStarted&&!committed)await Promise.allSettled(newFiles.map(p=>fs.unlink(p)));
+    console.error('Workspace folder copy:',e.message);
+    res.status(e.status||500).json({success:false,message:e.status?e.message:'Unable to copy folder. Refresh before retrying.'});
+  }finally{if(c)c.release();}
+});
 
 // =====================================
 // PUT: Update Menu
@@ -330,10 +557,8 @@ router.put('/update/:id', async (req, res) => {
         const menu = rows[0];
 
         if (!await canManageMenu(user, menu)) {
-            return res.status(403).json({
-                success: false,
-                message: 'Tiada kebenaran mengubah menu ini.'
-            });
+            await editContentFolder(user, menu, req.body);
+            return res.json({ success: true, message: 'Folder berjaya dikemaskini.' });
         }
 
         const {
@@ -474,10 +699,8 @@ router.delete('/delete/:id', async (req, res) => {
         }
 
         if (!await canManageMenu(user, rows[0])) {
-            return res.status(403).json({
-                success: false,
-                message: 'Tiada kebenaran memadam menu ini.'
-            });
+            await deleteContentFolder(user, rows[0]);
+            return res.json({ success: true, message: 'Folder berjaya dipadam.' });
         }
 
         if (rows[0].menu_type === 'folder') {
@@ -516,9 +739,9 @@ router.delete('/delete/:id', async (req, res) => {
 
         console.error('Sidebar DELETE Error:', err);
 
-        res.status(500).json({
+        res.status(err.status||500).json({
             success: false,
-            message: 'Gagal memadam menu.'
+            message: err.status?err.message:'Gagal memadam menu.'
         });
 
     }
@@ -530,84 +753,137 @@ router.delete('/delete/:id', async (req, res) => {
 // PUT: Move Folder (Drag & Drop)
 // =====================================
 router.put('/move/:id', async (req, res) => {
+    let c;
     try {
         const user = await getCurrentUser(req);
         if (!user) return res.status(401).json({ success: false, message: 'Sila login dahulu.' });
 
         const menuId = Number(req.params.id);
-        const rawParentId = req.body.parent_id;
-        const parentId = rawParentId === null || rawParentId === '' || rawParentId === undefined
-            ? null : Number(rawParentId);
+        const parseParent = raw => {
+            if (raw === null || raw === '') return null;
+            if (!['number', 'string'].includes(typeof raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) <= 0)
+                throw roles.error(400, 'Folder destinasi tidak sah.');
+            return Number(raw);
+        };
+        if (!Number.isSafeInteger(menuId) || menuId <= 0) throw roles.error(400, 'ID folder tidak sah.');
+        const parentId = parseParent(req.body?.parent_id);
+        const expectedParent = Object.hasOwn(req.body, 'expected_parent_id')
+            ? parseParent(req.body.expected_parent_id) : undefined;
+        const [[initial]] = await pool.query('SELECT * FROM sidebar_menus WHERE id = ? AND is_active = 1', [menuId]);
+        if (!initial || Number(initial.is_active) !== 1) throw roles.error(404, 'Folder asal tidak dijumpai.');
+        if (initial.menu_type !== 'folder') throw roles.error(400, 'Hanya folder boleh dipindahkan.');
+        const company = initial.menu_scope === 'company';
+        if (company ? !isAdmin(user) || !roles.same(user.company_id, initial.company_id)
+            : initial.menu_scope !== 'personal' || !roles.same(user.id, initial.user_id))
+            throw roles.error(403, 'Tiada kebenaran memindahkan folder ini.');
 
-        if (!Number.isSafeInteger(menuId) || menuId <= 0 ||
-            (parentId !== null && (!Number.isSafeInteger(parentId) || parentId <= 0))) {
-            return res.status(400).json({ success: false, message: 'Folder destinasi tidak sah.' });
+        c = await pool.getConnection();
+        await c.beginTransaction();
+        let actor;
+        if (company) {
+            actor = await lockCompanyActor(c, user);
+            if (!roles.admin(actor)) throw roles.error(403, 'Current administrator permission required.');
+        } else {
+            [[actor]] = await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE', [user.id]);
+            if (!roles.eligible(actor)) throw roles.error(403, 'Current account access required.');
         }
-
-        const [sourceRows] = await pool.query(
-            `SELECT * FROM sidebar_menus WHERE id = ? AND is_active = 1`, [menuId]
+        // Lock the affected ownership tree before checking ancestry or updating.
+        // Company moves use the same company lock as existing permission edits.
+        const scope = initial.menu_scope;
+        const ownerColumn = company ? 'company_id' : 'user_id';
+        const ownerId = company ? actor.company_id : actor.id;
+        const [rows] = await c.query(
+            `SELECT * FROM sidebar_menus WHERE menu_scope = ? AND ${ownerColumn} = ? ORDER BY id FOR UPDATE`,
+            [scope, ownerId]
         );
-        if (!sourceRows.length) return res.status(404).json({ success: false, message: 'Folder asal tidak dijumpai.' });
-        const source = sourceRows[0];
-        if (source.menu_type !== 'folder') {
-            return res.status(400).json({ success: false, message: 'Hanya folder boleh dipindahkan melalui fungsi ini.' });
-        }
-        if (!await canManageMenu(user, source) || source.parent_id!=null || source.access_visibility!=='all') {
-            return res.status(403).json({ success: false, message: 'Tiada kebenaran memindahkan folder ini.' });
-        }
+        const map = new Map(rows.map(m => [String(m.id), m]));
+        const source = map.get(String(menuId));
+        if (!source || source.menu_type !== 'folder' || Number(source.is_active) !== 1 ||
+            !access.treeManage(actor, source, map))
+            throw roles.error(403, 'Tiada kebenaran memindahkan folder ini.');
 
-        let destination = null;
+        // All ancestors must exist, be active folders and belong to this tree.
+        function checkPath(folder, forbiddenId = null) {
+            const seen = new Set();
+            for (let current = folder; current;) {
+                const key = String(current.id);
+                if (key === String(forbiddenId))
+                    throw roles.error(400, 'Folder tidak boleh dipindahkan ke dalam dirinya sendiri atau subfoldernya.');
+                if (seen.has(key) || current.menu_type !== 'folder' || Number(current.is_active) !== 1)
+                    throw roles.error(409, 'Struktur folder sedia ada tidak sah.');
+                seen.add(key);
+                if (current.parent_id == null) return;
+                current = map.get(String(current.parent_id));
+                if (!current) throw roles.error(409, 'Struktur folder sedia ada tidak sah.');
+            }
+        }
+        checkPath(source);
+        const oldParent = source.parent_id == null ? null : Number(source.parent_id);
+        if (expectedParent !== undefined && expectedParent !== oldParent)
+            throw roles.error(409, 'Lokasi folder telah berubah. Muat semula dan cuba lagi.');
+        if (parentId === oldParent) {
+            await c.commit();
+            return res.json({ success: true, message: 'Folder sudah berada di lokasi ini.' });
+        }
         if (parentId !== null) {
-            if (parentId === menuId) {
-                return res.status(400).json({ success: false, message: 'Folder tidak boleh dipindahkan ke dalam dirinya sendiri.' });
-            }
-            const [destinationRows] = await pool.query(
-                `SELECT * FROM sidebar_menus WHERE id = ? AND menu_type = 'folder' AND is_active = 1`, [parentId]
-            );
-            if (!destinationRows.length) return res.status(404).json({ success: false, message: 'Folder destinasi tidak dijumpai.' });
-            destination = destinationRows[0];
-            if (!await canManageMenu(user, destination) ||
-                destination.menu_scope !== source.menu_scope ||
-                (source.menu_scope === 'company' && Number(destination.company_id) !== Number(source.company_id)) ||
-                (source.menu_scope === 'personal' && Number(destination.user_id) !== Number(source.user_id))) {
-                return res.status(403).json({ success: false, message: 'Folder destinasi bukan dalam ruang kerja yang sama atau tiada kebenaran.' });
-            }
-
-            // Walk up the destination ancestry to prevent circular folder structures.
-            let ancestorId = parentId;
-            const visited = new Set();
-            while (ancestorId !== null) {
-                if (ancestorId === menuId) {
-                    return res.status(400).json({ success: false, message: 'Folder tidak boleh dipindahkan ke dalam subfoldernya sendiri.' });
-                }
-                if (visited.has(ancestorId)) {
-                    return res.status(409).json({ success: false, message: 'Struktur folder sedia ada tidak sah.' });
-                }
-                visited.add(ancestorId);
-                const [ancestorRows] = await pool.query(
-                    `SELECT parent_id FROM sidebar_menus WHERE id = ? AND is_active = 1`, [ancestorId]
-                );
-                if (!ancestorRows.length) break;
-                ancestorId = ancestorRows[0].parent_id === null ? null : Number(ancestorRows[0].parent_id);
-            }
+            const destination = map.get(String(parentId));
+            if (!destination || destination.menu_type !== 'folder' || Number(destination.is_active) !== 1 ||
+                !access.treeManage(actor, destination, map))
+                throw roles.error(403, 'Folder destinasi bukan dalam ruang kerja yang sama atau tiada kebenaran.');
+            checkPath(destination, menuId);
         }
 
-        const ownerColumn = source.menu_scope === 'company' ? 'company_id' : 'user_id';
-        const ownerId = source.menu_scope === 'company' ? source.company_id : source.user_id;
-        const [orderRows] = await pool.query(
+        // Root folders cannot inherit. Copy the *effective* policy, not the
+        // dormant custom defaults, when moving an inherited folder to root.
+        const next = { ...source, parent_id: parentId };
+        if (source.permission_mode === 'inherit' && parentId === null) {
+            const effective = access.effectiveMenu(source, map);
+            if (!effective) throw roles.error(409, 'Polisi folder asal tidak sah.');
+            next.permission_mode = 'custom';
+            for (const key of ['access_visibility', 'access_targets', 'manage_mode', 'manage_targets'])
+                next[key] = effective[key];
+        }
+        if (company) {
+            // Ancestry may change effective visibility and management for the
+            // whole subtree, even if the stored custom policies stay identical.
+            if (req.body.confirm_move !== true)
+                throw roles.error(409, 'Sahkan perubahan lokasi dan kemungkinan perubahan akses folder.');
+            try { await access.validateManagers(c, actor, next); }
+            catch (err) { throw roles.error(409, err.message); }
+        }
+
+        const [[order]] = await c.query(
             `SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order
              FROM sidebar_menus WHERE menu_scope = ? AND parent_id <=> ? AND ${ownerColumn} = ?`,
-            [source.menu_scope, parentId, ownerId]
+            [scope, parentId, ownerId]
         );
-        await pool.query(
-            `UPDATE sidebar_menus SET parent_id = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-            [parentId, orderRows[0].next_order, menuId]
-        );
-
+        if (source.permission_mode === 'inherit' && parentId === null) {
+            await c.query(
+                `UPDATE sidebar_menus SET parent_id = ?, sort_order = ?, permission_mode = ?,
+                 access_visibility = ?, access_targets = ?, manage_mode = ?, manage_targets = ?,
+                 updated_at = CURRENT_TIMESTAMP WHERE id = ? AND menu_scope = ? AND ${ownerColumn} = ?`,
+                [parentId, order.next_order, next.permission_mode, next.access_visibility,
+                 next.access_targets, next.manage_mode, next.manage_targets, menuId, scope, ownerId]
+            );
+        } else {
+            await c.query(
+                `UPDATE sidebar_menus SET parent_id = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND menu_scope = ? AND ${ownerColumn} = ?`,
+                [parentId, order.next_order, menuId, scope, ownerId]
+            );
+        }
+        if (company) await roles.audit(c, actor.company_id, actor.id, null, 'workspace_folder_moved', {
+            folder_id: menuId, previous_parent_id: oldParent, parent_id: parentId,
+            previous_permission_mode: source.permission_mode || 'custom', permission_mode: next.permission_mode || 'custom'
+        });
+        await c.commit();
         return res.json({ success: true, message: 'Folder berjaya dipindahkan.' });
     } catch (err) {
+        if (c) await c.rollback().catch(() => {});
         console.error('Sidebar MOVE Error:', err);
-        return res.status(500).json({ success: false, message: 'Gagal memindahkan folder.' });
+        return res.status(err.status || 500).json({ success: false, message: err.status ? err.message : 'Gagal memindahkan folder.' });
+    } finally {
+        if (c) c.release();
     }
 });
 

@@ -228,6 +228,8 @@
 .custom-menu-backdrop[hidden]{display:none}
 .custom-menu-modal{width:min(100%,470px);background:#fff;border-radius:16px;padding:23px;box-shadow:0 20px 60px rgba(15,30,55,.25)}
 .custom-menu-modal-head{display:flex;justify-content:space-between;gap:15px;margin-bottom:20px}
+.custom-menu-modal-head > div{min-width:0;overflow-wrap:anywhere}
+.custom-menu-modal-head .custom-menu-close{flex-shrink:0}
 .custom-menu-modal-head h2{margin:0;color:#203864;font-size:20px}.custom-menu-modal-head p{margin:5px 0 0;color:#7b8798;font-size:12px}
 .custom-menu-close{border:0;background:#f1f4f8;border-radius:8px;width:32px;height:32px;font-size:22px;cursor:pointer;color:#64748b}
 #customMenuForm{display:flex;flex-direction:column;gap:13px}#customMenuForm label{display:flex;flex-direction:column;gap:6px;color:#46556d;font-size:12px;font-weight:700}
@@ -253,7 +255,10 @@
 /* ========================================
    LUQTECH WORKSPACE CONTENT PANEL
 ======================================== */
-.workspace-page{max-width:1180px;margin:0 auto;color:#26364f}
+/* Fluid folder browser only; other modules retain their own width/padding. */
+.center-panel:has(> .workspace-page){padding-inline:24px}
+.workspace-page{width:100%;min-width:0;max-width:none;margin:0;color:#26364f;min-height:100%;display:flex;flex-direction:column}
+@media(max-width:760px){.center-panel:has(> .workspace-page){padding-inline:16px}}
 .workspace-loading{padding:50px 20px;text-align:center;color:#718096}
 .workspace-breadcrumb{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 22px;color:#8a97aa;font-size:12px}
 .workspace-breadcrumb-separator{color:#c0cad8}
@@ -372,20 +377,37 @@ body.sidebar-is-resizing *{
 .workspace-sort-wrap{display:flex;align-items:center;gap:8px;color:#7c8ba0;font-size:11px;white-space:nowrap}
 .workspace-sort-wrap select{height:38px;max-width:170px;padding:0 10px;border:1px solid #dfe6f0;border-radius:8px;background:#fff;color:#405575;font:12px 'Segoe UI',sans-serif}
 .workspace-entry-count{color:#8794a8;font-size:11px;white-space:nowrap}
-.workspace-unified-section{margin-top:0}
+.workspace-unified-section{margin:0;flex:1 0 auto;min-height:190px;position:relative}
 .workspace-entry-list{overflow:hidden;border:1px solid #e3eaf3;border-radius:12px;background:#fff}
 .workspace-entry-row{display:flex;align-items:center;gap:13px;min-height:66px;padding:9px 14px;border-bottom:1px solid #edf1f6;transition:background .15s ease}
 .workspace-entry-row:last-child{border-bottom:0}
-.workspace-entry-row:hover{background:#f8faff}
+.workspace-entry-row[data-workspace-entry-key]{cursor:default;user-select:none}
+.workspace-entry-row:hover{background:#f3f7fd}
+.workspace-entry-row[data-workspace-entry-key] .workspace-entry-open{cursor:default}
+.workspace-entry-row[data-workspace-entry-key] .workspace-inline-rename{cursor:text;user-select:text}
 .workspace-entry-icon{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;border-radius:10px;background:#fff1f0;font-size:19px}
 .workspace-entry-icon.is-folder{background:#fff8e7}
 .workspace-entry-icon.is-note{background:#eef3ff}
 .workspace-entry-open{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
 .workspace-entry-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#34445d;font-size:12px;font-weight:650}
 .workspace-entry-open small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#91a0b3;font-size:10px}
-.workspace-entry-open:hover strong{color:#2f4f90}
+.workspace-entry-open:focus-visible{outline:2px solid #477ac5;outline-offset:3px;border-radius:3px}
 .workspace-entry-meta{flex:0 0 auto;color:#91a0b3;font-size:10px;white-space:nowrap}
 .workspace-entry-chevron{flex:0 0 20px;color:#8b9bb1;font-size:21px;text-align:center}
+/* Reserve the same space for every row, even when the button is not visible. */
+.workspace-quick-download-slot{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px}
+.workspace-quick-download{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:#31558f;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .12s,background .12s,border-color .12s}
+.workspace-quick-download[hidden]{display:none!important}
+.workspace-entry-row:hover .workspace-quick-download,.workspace-quick-download:focus-visible{opacity:1;pointer-events:auto}
+.workspace-quick-download:hover:not(:disabled),.workspace-quick-download:focus-visible{background:#e7effd;border-color:#b8c9e4}
+.workspace-quick-download:focus-visible{outline:2px solid #477ac5;outline-offset:2px}
+.workspace-quick-download:disabled{color:#91a0b3;cursor:not-allowed}
+.workspace-entry-row:has(.workspace-inline-rename) .workspace-quick-download{visibility:hidden;pointer-events:none}
+@media(hover:none),(pointer:coarse){
+  .workspace-quick-download-slot{flex-basis:44px;width:44px;height:44px}
+  .workspace-quick-download{width:44px;height:44px;opacity:1;pointer-events:auto}
+}
+
 .workspace-filter-empty{min-height:150px}
 @media(max-width:600px){
  .workspace-browser-toolbar{gap:9px}
@@ -428,18 +450,25 @@ body.sidebar-is-resizing *{
 .workspace-sidebar-section #customNavItems{display:flex;flex-direction:column;gap:4px;min-width:0}
 
 
-/* CUSTOM MENU: LEFT CHEVRON + COMPACT THREE-DOT ACTIONS */
-.custom-menu-row{position:relative;display:flex;align-items:center;gap:2px;min-width:0}
-.custom-menu-main{flex:1 1 auto;min-width:0}
+/* CUSTOM MENU: FIXED TREE COLUMNS + COMPACT THREE-DOT ACTIONS */
+.custom-menu-row{
+  position:relative;display:grid;align-items:center;gap:2px;min-width:0;
+  --workspace-chevron-width:35px;
+  grid-template-columns:var(--workspace-chevron-width) minmax(0,1fr) auto;
+}
+/* Every row uses the same second column, even without a chevron element.
+   The shared grid track cannot grow due to button padding or min-content. */
+.custom-menu-row > .custom-menu-main{grid-column:2;grid-row:1;min-width:0;width:100%;box-sizing:border-box}
 .custom-menu-main .nav-label{min-width:0}
-.custom-menu-chevron-btn{
-  order:0;flex:0 0 22px;width:22px;height:30px;margin:0;padding:0;
+.left-panel .custom-menu-row > .custom-menu-chevron-btn{
+  grid-column:1;grid-row:1;display:grid;place-items:center;box-sizing:border-box;
+  width:100%;min-width:0;max-width:100%;height:30px;margin:0;padding:0;
   border:0;border-radius:6px;background:transparent;color:#8b9bb1;
   font-size:17px;cursor:pointer;transition:transform .18s ease,color .18s ease,background .18s ease;
 }
-.custom-menu-chevron-btn:hover{background:#edf3ff;color:#2f4f90}
+.left-panel .custom-menu-row > .custom-menu-chevron-btn:hover{background:#edf3ff;color:#2f4f90}
 .custom-menu-item.is-open>.custom-menu-row .custom-menu-chevron-btn{transform:rotate(90deg)}
-.custom-menu-actions{position:relative;display:flex;align-items:center;flex:0 0 29px;opacity:0;visibility:hidden;transition:opacity .15s ease}
+.custom-menu-row > .custom-menu-actions{grid-column:3;grid-row:1;position:relative;display:flex;align-items:center;width:29px;min-width:0;opacity:0;visibility:hidden;transition:opacity .15s ease}
 .custom-menu-row:hover .custom-menu-actions,
 .custom-menu-row:focus-within .custom-menu-actions,
 .custom-menu-actions:has(.custom-menu-more-item-btn[aria-expanded="true"]){opacity:1;visibility:visible}
@@ -463,8 +492,11 @@ body.sidebar-is-resizing *{
 }
 .custom-menu-item-option:hover{background:#edf3ff;color:#2f4f90}
 .custom-menu-item-option.is-delete:hover{background:#fff0f0;color:#b42318}
-.sidebar-collapsed .custom-menu-chevron-btn,
-.sidebar-collapsed .custom-menu-actions{display:none}
+/* Compact sidebar omits the arrow and action columns completely. */
+.sidebar-collapsed .custom-menu-row{grid-template-columns:minmax(0,1fr)}
+.sidebar-collapsed .custom-menu-row > .custom-menu-main{grid-column:1}
+.sidebar-collapsed .left-panel .custom-menu-row > .custom-menu-chevron-btn,
+.sidebar-collapsed .custom-menu-row > .custom-menu-actions{display:none}
 @media(hover:none){.custom-menu-actions{opacity:1;visibility:visible}}
 
 
@@ -599,3 +631,193 @@ body.sidebar-is-resizing *{
 #customNavItems .custom-menu-children {
   overflow: visible;
 }
+
+/* Workspace background context menu (separate from sidebar/item controls). */
+.workspace-background-menu .workspace-context-panel {
+  position: fixed;
+  z-index: 150;
+  width: 176px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid #dbe3ef;
+  border-radius: 9px;
+  background: #fff;
+  color: #34445d;
+  box-shadow: 0 8px 25px rgba(25, 45, 78, .18);
+}
+.workspace-background-menu .workspace-context-submenu { z-index: 151; }
+.workspace-background-menu .workspace-context-panel[hidden] { display: none !important; }
+.workspace-background-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 33px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: 500 13px 'Segoe UI', sans-serif;
+  cursor: pointer;
+}
+.workspace-background-menu button:hover,
+.workspace-background-menu button:focus-visible,
+.workspace-background-menu button[aria-expanded="true"] {
+  background: #eaf0fb;
+  color: #203864;
+  outline: none;
+}
+.workspace-background-menu button > span:first-child {
+  flex: 0 0 20px;
+  text-align: center;
+  font-size: 16px;
+}
+.workspace-background-menu .workspace-context-arrow { margin-left: auto; font-size: 17px; }
+.workspace-background-menu button[data-context-action="refresh"]:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid #e9eef5;
+}
+
+/* Inline folder creation is a regular Workspace row, not a settings modal. */
+.workspace-quick-folder {
+  background: #f5f8ff;
+}
+.workspace-quick-folder .workspace-quick-folder-copy {
+  cursor: default;
+}
+.workspace-quick-folder-name {
+  width: min(100%, 360px);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 27px;
+  padding: 3px 7px;
+  border: 1px solid #8fa8d6;
+  border-radius: 4px;
+  background: #fff;
+  color: #26364f;
+  font: 650 12px 'Segoe UI', sans-serif;
+}
+.workspace-quick-folder-name:focus {
+  outline: 2px solid #2f4f90;
+  outline-offset: 0;
+}
+.workspace-quick-folder-name:disabled {
+  opacity: .75;
+  border-color: transparent;
+  background: transparent;
+}
+
+.workspace-folder-context button:disabled { opacity:.45; cursor:not-allowed; background:transparent; }
+.workspace-folder-context button[data-context-action="delete"]:not(:disabled) { color:#a52f39; }
+.workspace-folder-context button[data-context-action="properties"] { border-top:1px solid #e9eef5; margin-top:4px; }
+
+/* Multiple-file upload progress and per-file results. */
+/* Non-modal upload progress survives Workspace route changes. */
+.workspace-upload-panel{position:fixed;right:24px;bottom:24px;z-index:95;width:360px;max-width:calc(100vw - 32px);max-height:65vh;overflow:auto;box-sizing:border-box;border:1px solid #dbe3ef;border-radius:12px;background:#fff;box-shadow:0 8px 28px rgba(25,45,78,.18);padding:14px;color:#34445d}
+.workspace-upload-panel[hidden],.workspace-upload-panel [hidden],.workspace-drop-overlay[hidden]{display:none}
+.workspace-upload-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:14px;color:#203864}
+.workspace-upload-panel-head button{border:0;background:transparent;color:#64748b;font-size:22px;cursor:pointer;padding:0 5px}
+.workspace-upload-panel progress{width:100%;height:9px;accent-color:#426ba8;display:block}
+.workspace-upload-count{font-size:11px;color:#65758b;margin-top:5px}
+.workspace-upload-status{padding-top:9px;color:#405575;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;overflow:auto}
+.workspace-upload-panel.is-error .workspace-upload-status,.workspace-upload-panel.is-error .workspace-upload-panel-head{color:#9a3412}
+/* Keep the file list readable: a thin, non-interactive surface only. */
+.workspace-drop-overlay{position:absolute;inset:0;z-index:10;border:2px dashed #7097cf;border-radius:12px;background:rgba(65,125,210,.04);pointer-events:none;box-sizing:border-box}
+/* Reserve the feedback area so the list never jumps under the drag cursor.
+   The compact badge replaces the item count, outside the actual drop zone. */
+.workspace-drop-feedback{display:grid;align-items:center;justify-items:end;min-width:0}
+.workspace-drop-feedback > *{grid-area:1/1}
+.workspace-drop-message{display:block;box-sizing:border-box;max-width:100%;padding:5px 9px;border-radius:20px;background:#e7f0fd;color:#294780;font-size:11px;font-weight:650;line-height:1.4;pointer-events:none}
+.workspace-page .workspace-drop-message[hidden]{display:block!important;visibility:hidden}
+.workspace-drop-feedback:has(.workspace-drop-message:not([hidden])) .workspace-entry-count{visibility:hidden}
+#workspaceUploadBtn:disabled{opacity:.65;cursor:wait}
+
+/* Unified upload menu and external File Explorer drop target. */
+.workspace-upload-wrap{position:relative;flex:0 0 auto}
+.workspace-upload-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:90;width:210px;max-width:calc(100vw - 28px);padding:6px;border:1px solid #dbe3ef;border-radius:10px;background:#fff;box-shadow:0 10px 25px rgba(25,45,78,.16);box-sizing:border-box}
+.workspace-upload-menu[hidden]{display:none}
+.workspace-upload-menu button{display:block;width:100%;border:0;border-radius:6px;background:transparent;padding:10px 9px;color:#34445d;text-align:left;font:500 13px 'Segoe UI',sans-serif;cursor:pointer}
+.workspace-upload-menu button:hover,.workspace-upload-menu button:focus-visible{background:#edf3ff;color:#2f4f90}
+
+/* External uploads use a solid border; internal moves retain their own dashed indicator.
+   A top-layer pseudo-element keeps the border visible above child button backgrounds,
+   without shifting rows, capturing pointer events, or clipping nested sidebar rows. */
+.workspace-folder-entry.is-upload-drop-target,.custom-menu-row.is-upload-drop-target{
+  position:relative;isolation:isolate;background:#e3edfc;border-radius:8px;
+}
+.workspace-folder-entry.is-upload-drop-target::after,.custom-menu-row.is-upload-drop-target::after{
+  content:"";position:absolute;inset:0;z-index:2;border:1.5px solid #477ac5;
+  border-radius:8px;box-sizing:border-box;pointer-events:none;
+}
+.workspace-folder-entry.is-upload-drop-target .workspace-entry-open strong{color:#203864}
+.workspace-folder-entry.is-upload-drop-target .workspace-entry-meta{font-size:0}
+.workspace-folder-entry.is-upload-drop-target .workspace-entry-meta::after{content:"Drop to upload here";font-size:12px;color:#294780;font-weight:600}
+.workspace-folder-entry.is-upload-drop-target .workspace-entry-chevron{font-size:0}
+.workspace-folder-entry.is-upload-drop-target .workspace-entry-chevron::after,
+.custom-menu-row.is-upload-drop-target .custom-menu-main::after{
+  content:"↑";font-size:18px;font-weight:700;color:#294780;line-height:1;flex-shrink:0
+}
+.custom-menu-row.is-upload-drop-target .custom-menu-main,
+.custom-menu-row.is-upload-drop-target .custom-menu-chevron-btn,
+.custom-menu-row.is-upload-drop-target .custom-menu-more-item-btn{
+  background:transparent;color:#203864;
+}
+.custom-menu-row.is-upload-drop-target .custom-menu-main::after{margin-left:auto}
+
+/* Multi-selection stays separate from internal move and external upload targets. */
+.workspace-selection-controls{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;max-width:100%}
+.workspace-selection-controls .workspace-btn{min-height:32px;padding:0 10px;font-size:11px}
+.workspace-selection-controls [role="status"]{font-size:11px;font-weight:650;color:#294780;white-space:nowrap}
+/* Reserve the selection controls' space so selecting a row cannot move it
+   before the second click of a double-click (including on narrow screens). */
+.workspace-selection-controls .workspace-btn{flex:0 0 auto;white-space:nowrap}
+.workspace-selection-controls .workspace-select-all{min-width:104px}
+.workspace-selection-controls #workspaceSelectedCount{width:132px}
+.workspace-page .workspace-selection-controls .workspace-btn[hidden]{display:inline-flex!important;visibility:hidden}
+.workspace-page .workspace-selection-controls #workspaceSelectedCount[hidden]{display:inline-block!important;visibility:hidden}
+.workspace-entry-select{appearance:auto;flex:0 0 16px;width:16px;height:16px;margin:0;accent-color:#31558f;cursor:default;opacity:0}
+.workspace-entry-row:hover .workspace-entry-select,.workspace-entry-select:focus-visible,
+.has-workspace-selection .workspace-entry-select{opacity:1}
+.workspace-entry-select:disabled{cursor:not-allowed}
+.workspace-entry-row.is-workspace-selected{background:#e7effd;box-shadow:inset 0 0 0 1px #a8c2ea}
+.workspace-entry-row.is-workspace-selected .workspace-entry-open strong{color:#203864}
+.workspace-entry-row.is-workspace-selected.is-upload-drop-target,
+.workspace-entry-row.is-workspace-selected.is-drop-target{background:#dceafa}
+/* Desktop Explorer selection uses row highlights, with no checkbox column.
+   Retain touch checkboxes for multi-selection without keyboard modifiers. */
+@media(hover:hover) and (pointer:fine){.workspace-entry-row .workspace-entry-select{display:none}}
+@media(hover:none),(pointer:coarse){.workspace-entry-select{opacity:1}}
+
+/* File and note properties: consistent with the Workspace card and controls. */
+.workspace-item-properties {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0; border: 1px solid #dbe3ed; border-radius: 14px;
+  background: #fff; color: #263c59;
+  box-shadow: 0 18px 56px rgba(31,53,85,.22);
+  overflow: auto;
+}
+.workspace-item-properties::backdrop { background: rgba(23,43,69,.32); }
+.workspace-item-properties form { padding: 24px; margin: 0; }
+.workspace-properties-header { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+.workspace-properties-header h2 { font-size: 19px; margin: 0; flex: 1; }
+.workspace-properties-close { border: 0; background: transparent; color: #61738c; font-size: 22px; cursor: pointer; padding: 4px 8px; }
+.workspace-properties-name { display: grid; gap: 7px; font-weight: 600; font-size: 13px; }
+.workspace-properties-name input { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; font-weight: 400; color: inherit; padding: 11px; border: 1px solid #cbd6e4; border-radius: 8px; }
+.workspace-properties-name input:read-only { background: #f4f6f9; }
+.workspace-item-properties dl { display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 13px 12px; padding: 20px 0; margin: 0; font-size: 13px; }
+.workspace-item-properties dt { color: #65768a; }
+.workspace-item-properties dd { margin: 0; overflow-wrap: anywhere; }
+.workspace-item-properties footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid #e4e9ef; padding-top: 16px; }
+.workspace-properties-error { color: #a12626; font-size: 13px; overflow-wrap: anywhere; }
+.workspace-item-properties [hidden] { display: none !important; }
+
+/* Separate non-modal download feedback from existing upload/delete panels. */
+.workspace-download-panel{left:24px;right:auto}
+#workspaceDownloadCancel{font-size:12px;padding:5px 8px;border:1px solid #dbe3ef;border-radius:6px}
+.workspace-download-panel progress[hidden]{display:none}
+@media(max-width:800px){.workspace-download-panel{left:auto;right:16px;top:82px;bottom:auto}}

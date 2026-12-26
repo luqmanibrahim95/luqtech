@@ -283,6 +283,76 @@ router.get('/download/:itemId', async (req, res) => {
   } catch (err) { console.error('Workspace download error:', err); res.status(500).send('Gagal memuat turun fail.'); }
 });
 
+// POST is read-only here: JSON selection avoids URL length limits; the
+// subscription and origin middleware still run before this route.
+const archiveDownloads=new Set();
+router.post('/:menuId/download-entries',async(req,res)=>{
+  let actorKey,claimed=false;
+  const controller=new AbortController();
+  const onClose=()=>{if(!res.writableFinished)controller.abort();};
+  res.once('close',onClose);
+  try{
+    const user=await getUser(req);
+    if(!user)return res.status(401).json({success:false,message:'Please sign in.'});
+    actorKey=String(user.id);
+    if(archiveDownloads.has(actorKey)||archiveDownloads.size>=4)
+      return res.status(429).json({success:false,message:'Another ZIP download is running. Please try again shortly.'});
+    archiveDownloads.add(actorKey);claimed=true;
+    const {planDownload,verifyPlanAccess,streamDownload}=require('../utils/workspace_download');
+    const plan=await planDownload(pool,user,Number(req.params.menuId),req.body,STORAGE_DIR,controller.signal);
+    const latest=await getUser(req);
+    if(!latest||String(latest.company_id)!==String(user.company_id))
+      return res.status(403).json({success:false,message:'Account access changed. Please sign in again.'});
+    await verifyPlanAccess(pool,latest,plan,controller.signal);
+    controller.signal.throwIfAborted();
+    res.attachment(plan.filename);
+    res.set({'Content-Type':'application/zip','Content-Length':String(plan.length),
+      'X-Luqtech-Archive-Name':encodeURIComponent(plan.filename),'X-Luqtech-Archive-Length':String(plan.length),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+    await streamDownload(plan,res,controller.signal);
+  }catch(e){
+    if(controller.signal.aborted||res.destroyed)return;
+    if(res.headersSent){res.destroy();return;}
+    if(e.status)return res.status(e.status).json({success:false,message:e.message});
+    return safeError(res,e,'Unable to prepare ZIP download. Please try again.');
+  }finally{
+    res.removeListener('close',onClose);
+    if(claimed)archiveDownloads.delete(actorKey);
+  }
+});
+
+// Explicit, location-bound mutations for the Workspace context menu.
+const entryMutations=require('../utils/workspace_entry_mutations');
+router.post('/:menuId/copy-entries',async(req,res)=>{
+  try{
+    const user=await getUser(req);
+    if(!user)return res.status(401).json({success:false,message:'Please sign in.'});
+    res.json(await require('../utils/workspace_entries_copy').copyEntries(pool,user,Number(req.params.menuId),req.body,STORAGE_DIR));
+  }catch(e){
+    if(e.status)return res.status(e.status).json({success:false,message:e.message});
+    return safeError(res,e,'Copy outcome could not be confirmed. Refresh before retrying.');
+  }
+});
+router.post('/:menuId/delete-entry',async(req,res)=>{
+  try{
+    const user=await getUser(req);
+    if(!user)return res.status(401).json({success:false,message:'Please sign in.'});
+    res.json(await entryMutations.deleteEntry(pool,user,Number(req.params.menuId),req.body,STORAGE_DIR));
+  }catch(e){
+    if(e.status)return res.status(e.status).json({success:false,message:e.message});
+    return safeError(res,e,'Deletion outcome could not be confirmed. Refresh before retrying.');
+  }
+});
+router.put('/:menuId/items/:itemId/rename',async(req,res)=>{
+  try{
+    const user=await getUser(req);
+    if(!user)return res.status(401).json({success:false,message:'Please sign in.'});
+    res.json(await entryMutations.renameEntry(pool,user,Number(req.params.menuId),Number(req.params.itemId),req.body));
+  }catch(e){
+    if(e.status)return res.status(e.status).json({success:false,message:e.message});
+    return safeError(res,e,'Rename outcome could not be confirmed. Refresh before retrying.');
+  }
+});
+
 // DELETE /api/workspace/items/:itemId — delete a note or file
 router.delete('/items/:itemId', async (req, res) => {
   try {

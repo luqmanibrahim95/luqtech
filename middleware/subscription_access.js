@@ -44,6 +44,8 @@ function createAccessMiddleware({pool,enabled,providerMode,clock}){
       if(state.mode==='setup'&&req.user.company_id&&Number(req.user.is_admin)===1&&
         (setupWrites.has(key)||setupWritePatterns.some(p=>p.test(key))))return next();
       if(state.mode==='read_only'&&method==='GET'&&readPaths.some(p=>p.test(path)))return next();
+      // This exact POST only reads visible Workspace entries and streams a ZIP.
+      if(state.mode==='read_only'&&method==='POST'&&/^\/workspace\/\d+\/download-entries$/.test(path))return next();
       return reject(res,state);
     }catch(err){
       console.error('Subscription access check failed:',err.code||err.name||'Error');
