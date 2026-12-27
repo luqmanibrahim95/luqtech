@@ -414,6 +414,7 @@ function directDropFixture(options={}){
     {id:15,menu_type:'link',menu_scope:'company',menu_name:'Link',can_manage_content:true}
   ];
   const f=fixture({...options,existing:menus});
+  f.ctx.customMenus[0].menu_name='Current folder';
   const makeRow=(id,sidebar=false)=>{
     const row={dataset:sidebar?{workspaceUploadFolderId:String(id)}:{workspaceFolderRow:String(id)},classes:new Set()};
     row.classList={add:name=>row.classes.add(name),remove:name=>row.classes.delete(name)};
@@ -422,8 +423,15 @@ function directDropFixture(options={}){
   };
   const row=makeRow(12),locked=makeRow(13),sidebar=makeRow(14,true),unknown=makeRow(999,true),
     link=makeRow(15,true),lockedSidebar=makeRow(13,true),blank={},fileRow={},overlay={hidden:true},message={hidden:true},header={};
-  const zone={contains:element=>[row,locked,blank,fileRow,zone].includes(element)};
-  const lookup={'#workspaceDropZone':zone,'#workspaceDropOverlay':overlay,'#workspaceDropMessage':message};
+  const makeSurface=()=>{
+    const surface={classes:new Set(),child:{}};
+    surface.contains=element=>element===surface||element===surface.child;
+    surface.classList={add:name=>surface.classes.add(name),remove:name=>surface.classes.delete(name)};
+    return surface;
+  };
+  const top=makeSurface(),side=makeSurface();
+  const zone={contains:element=>[row,locked,blank,fileRow,zone].includes(element)||side.contains(element)};
+  const lookup={'#workspaceDropZone':zone,'#workspaceDropOverlay':overlay,'#workspaceDropMessage':message,'#workspaceParentDropTop':top,'#workspaceParentDropSide':side};
   const original=f.page.querySelector;
   f.page.querySelector=selector=>lookup[selector]||original(selector);
   f.ctx.bindWorkspaceContentDrop(f.page,9,options.canManage!==false);
@@ -431,7 +439,7 @@ function directDropFixture(options={}){
   const makeEvent=(target,dataTransfer=transfer([entryFile('Loose.pdf')]))=>({
     target,dataTransfer,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}
   });
-  return {...f,row,locked,sidebar,lockedSidebar,unknown,link,blank,fileRow,overlay,message,header,handlers,makeEvent};
+  return {...f,row,locked,sidebar,lockedSidebar,unknown,link,blank,fileRow,overlay,message,header,top,side,handlers,makeEvent};
 }
 
 test('Folder-row hover highlights only its destination, and drop creates files and nested folders under that folder',async()=>{
@@ -535,7 +543,7 @@ test('File rows and blank area preserve current-folder upload; internal drag is 
   assert.equal(f.calls[0].url,'/api/workspace/9/upload');
 });
 
-test('Workspace badge and folder highlights are mutually exclusive and clear on cancellation, departure and route abort',()=>{
+test('Background and folder highlights are mutually exclusive; exact destination badge and all highlights clear on cancellation, departure and route abort',()=>{
   const f=directDropFixture();
   const show=target=>f.handlers.dragover(f.makeEvent(target));
   const noIndicators=()=>{
@@ -544,7 +552,7 @@ test('Workspace badge and folder highlights are mutually exclusive and clear on 
   };
   show(f.blank);assert.equal(f.overlay.hidden,false);assert.equal(f.message.hidden,false);
   show(f.row);assert.equal(f.row.classes.has('is-upload-drop-target'),true);
-  assert.equal(f.overlay.hidden,true);assert.equal(f.message.hidden,true);
+  assert.equal(f.overlay.hidden,true);assert.equal(f.message.hidden,false);assert.equal(f.message.textContent,'↑ Drop into: RMU');
   show(f.sidebar);assert.equal(f.row.classes.size,0);assert.equal(f.sidebar.classes.has('is-upload-drop-target'),true);
   show(f.locked);noIndicators();
   show(f.blank);f.handlers.dragleave({relatedTarget:f.fileRow});assert.equal(f.message.hidden,false);
@@ -598,4 +606,57 @@ test('Active deletion prevents new external uploads and leaves unauthorized targ
     await f.handlers.drop(e);
   }
   assert.deepEqual(f.calls,[]);
+});
+
+test('Both dedicated drop surfaces upload files and nested folders to the current folder, including icon/label descendants',async()=>{
+  for(const which of ['top','side']){
+    const f=directDropFixture();
+    const e=f.makeEvent(f[which].child,transfer([entryFile('Loose.pdf'),entryFolder('Import',[[entryFile('Inside.pdf')]])]));
+    f.handlers.dragover(e);
+    assert.equal(e.dataTransfer.dropEffect,'copy');
+    assert.equal(f.top.classes.has('is-parent-drop-ready'),true);
+    assert.equal(f.side.classes.has('is-parent-drop-ready'),true);
+    assert.equal(f[which].classes.has('is-parent-drop-active'),true);
+    assert.equal(f.message.textContent,'↑ Drop into: Current folder');
+    assert.equal(f.overlay.hidden,false);
+    await f.handlers.drop(e);
+    assert.deepEqual(f.calls.filter(c=>c.payload).map(c=>c.payload.parent_id),[9]);
+    assert.deepEqual(f.calls.filter(c=>c.fields).map(c=>c.url),['/api/workspace/9/upload','/api/workspace/100/upload']);
+    assert.equal(f.top.classes.size,0);assert.equal(f.side.classes.size,0);
+  }
+});
+
+test('Parent zones are never a fallback for a rejected child; switching hover or drop resolves the exact destination',async()=>{
+  const f=directDropFixture();
+  f.handlers.dragover(f.makeEvent(f.top));
+  f.handlers.dragover(f.makeEvent(f.locked));
+  assert.equal(f.top.classes.has('is-parent-drop-ready'),true);
+  assert.equal(f.top.classes.has('is-parent-drop-active'),false);
+  assert.equal(f.message.hidden,true);
+  await f.handlers.drop(f.makeEvent(f.locked));assert.deepEqual(f.calls,[]);
+  f.handlers.dragover(f.makeEvent(f.row));assert.equal(f.message.textContent,'↑ Drop into: RMU');
+  f.handlers.dragover(f.makeEvent(f.side));
+  assert.equal(f.row.classes.size,0);assert.equal(f.side.classes.has('is-parent-drop-active'),true);
+  await f.handlers.drop(f.makeEvent(f.top));assert.equal(f.calls[0].url,'/api/workspace/9/upload');
+});
+
+test('Parent zones reject view-only, subscription read-only, busy, stale permission and internal drags; cancellation resets both zones',async()=>{
+  for(const opts of [{canManage:false},{writable:false},{}]){
+    const f=directDropFixture(opts);
+    if(!Object.keys(opts).length)f.ctx.workspacePasteBusy=true;
+    for(const target of [f.top,f.side]){
+      const e=f.makeEvent(target);f.handlers.dragover(e);
+      assert.equal(e.dataTransfer.dropEffect,'none');
+      assert.equal(target.classes.size,0);await f.handlers.drop(e);
+    }
+    assert.deepEqual(f.calls,[]);
+  }
+  const f=directDropFixture();
+  const internal=f.makeEvent(f.top,{types:['Files','application/x-luqtech-workspace-item']});
+  f.handlers.dragover(internal);await f.handlers.drop(internal);assert.equal(internal.prevented,undefined);assert.equal(f.top.classes.size,0);
+  f.handlers.dragover(f.makeEvent(f.side));f.ctx.customMenus[0].can_manage_content=false;
+  await f.handlers.drop(f.makeEvent(f.side));assert.deepEqual(f.calls,[]);
+  f.ctx.customMenus[0].can_manage_content=true;f.handlers.dragover(f.makeEvent(f.top));
+  f.handlers.keydown({key:'Escape'});assert.equal(f.top.classes.size,0);assert.equal(f.side.classes.size,0);
+  f.handlers.dragover(f.makeEvent(f.side));f.ctx.routeLifetime.abort();assert.equal(f.side.classes.size,0);
 });

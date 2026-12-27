@@ -2,38 +2,38 @@
 (() => {
   const layout = document.getElementById('appLayout');
   const sidebar = document.getElementById('appSidebar');
+  const sidebarNavigationScroll = document.getElementById('sidebarNavigationScroll');
   const toggle = document.getElementById('sidebarToggle');
 
   // Restore the user's last sidebar preference on this browser.
   const savedState = localStorage.getItem('luqtech-sidebar-collapsed');
   if (savedState === 'true') layout?.classList.add('sidebar-collapsed');
 
-  // Position the toggle from the sidebar's real rendered edge.
-  // ResizeObserver keeps it in sync throughout width transitions and resizing.
-  function syncSidebarTogglePosition() {
-    if (!layout || !sidebar || !toggle) return;
-
-    const isMobile = window.innerWidth <= 760;
-    const collapsed = layout.classList.contains('sidebar-collapsed');
-    const layoutRect = layout.getBoundingClientRect();
-    const sidebarRect = sidebar.getBoundingClientRect();
-
-    // On mobile, a collapsed sidebar is translated fully off-canvas.
-    const sidebarEdge = isMobile && collapsed
-      ? 0
-      : sidebarRect.right - layoutRect.left;
-
-    toggle.style.left = `${Math.max(0, sidebarEdge - 13)}px`;
-  }
+  const profileCard = sidebar?.querySelector('.sidebar-user');
+  const headerBrand = document.querySelector('.header .left-section');
+  const mobileSidebar = window.matchMedia('(max-width:760px)');
 
   function updateToggleState() {
     const collapsed = layout?.classList.contains('sidebar-collapsed');
     if (!toggle) return;
 
-    toggle.textContent = collapsed ? '›' : '‹';
     toggle.title = collapsed ? 'Besarkan sidebar' : 'Kecilkan sidebar';
     toggle.setAttribute('aria-label', toggle.title);
-    syncSidebarTogglePosition();
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+
+    // Keep the same accessible button in the profile card on desktop.
+    // On phones the collapsed sidebar is off-canvas; move it to the header
+    // so it remains reachable without covering Workspace content.
+    const offCanvas = mobileSidebar.matches && collapsed;
+    if (sidebar && !offCanvas) sidebar.inert = false;
+    const target = offCanvas ? headerBrand : profileCard;
+    if (target && toggle.parentElement !== target) {
+      const restoreFocus = document.activeElement === toggle;
+      if (offCanvas) target.prepend(toggle);
+      else target.appendChild(toggle);
+      if (restoreFocus) toggle.focus({preventScroll:true});
+    }
+    if (sidebar) sidebar.inert = offCanvas;
   }
 
   toggle?.addEventListener('click', () => {
@@ -42,7 +42,7 @@
     updateToggleState();
   });
   updateToggleState();
-  window.addEventListener('resize', updateToggleState);
+  mobileSidebar.addEventListener('change', updateToggleState);
 
   // ========================================
   // RESIZABLE SIDEBAR
@@ -58,14 +58,6 @@
       : DEFAULT_SIDEBAR_WIDTH;
 
   sidebar?.style.setProperty('--sidebar-width', `${initialSidebarWidth}px`);
-
-  // Observe the actual sidebar size so the toggle follows its animated edge
-  // instead of relying on a separate CSS left transition.
-  if (sidebar && typeof ResizeObserver !== 'undefined') {
-    const sidebarToggleObserver = new ResizeObserver(syncSidebarTogglePosition);
-    sidebarToggleObserver.observe(sidebar);
-  }
-  syncSidebarTogglePosition();
 
   let resizeHandle = null;
   if (sidebar && !sidebar.querySelector('.sidebar-resize-handle')) {
@@ -168,6 +160,7 @@
   function showAccessNotice(){
     const notice=document.getElementById('subscriptionAccessNotice');
     if(!notice)return;
+    closeSidebarDropdowns();
     notice.hidden=!accessState.enabled;
     if(!accessState.enabled)return;
     const [name,message]=accessCopy[accessState.mode]||accessCopy.setup;
@@ -199,6 +192,7 @@
     if(setupMode()){customMenus=[];document.getElementById('customNavItems')?.replaceChildren();}
     else if(autoMenus&&wasSetup&&currentUser)loadCustomMenus().catch(console.warn);
     else if(customMenus.length&&wasWritable!==!['setup','read_only'].includes(accessState.mode))renderCustomMenus();
+    workspacePdfRefresh?.();
   }
   function setWorkspaceSectionVisibility(){
     const section=document.querySelector('.workspace-sidebar-section');
@@ -572,6 +566,7 @@
     if(onlyIfChanged && JSON.stringify(nextMenus)===JSON.stringify(customMenus))return;
     customMenus = nextMenus;
     workspaceSelectionRefresh?.();
+    workspacePdfRefresh?.();
     renderCustomMenus();
     updateCustomForm();
   }
@@ -759,6 +754,8 @@
   let workspaceDeleteBusy = false;
   let workspaceDownloadController = null;
   let workspaceSelectionRefresh = null;
+  let workspacePdfBinding = null;
+  let workspacePdfRefresh = null;
 
   // Background context menu: only an open Workspace folder can own this menu.
   // Quick folder creation uses the existing checked sidebar API; other actions use the toolbar.
@@ -775,7 +772,7 @@
     closeWorkspaceContextMenu();
     if (event.defaultPrevented || !page.isConnected || folderId !== activeWorkspaceFolderId || setupMode()) return;
     if (!(event.target instanceof Element) || event.target.closest(
-      '.workspace-entry-row, .workspace-toolbar, .workspace-search-wrap, .workspace-sort-wrap, button, a, input, select, textarea, label, [contenteditable]'
+      '.workspace-entry-row, .workspace-explorer-header, .workspace-toolbar, .workspace-search-wrap, .workspace-sort-wrap, button, a, input, select, textarea, label, [contenteditable]'
     )) return;
     if (window.getSelection()?.toString()) return; // Keep the browser's text-selection menu.
     event.preventDefault();
@@ -801,6 +798,7 @@
     const submenu = menu.querySelector('.workspace-context-submenu');
     const newButton = menu.querySelector('[data-context-action="new"]');
     const refreshButton = menu.querySelector('[data-context-action="refresh"]');
+    const pasteButton = menu.querySelector('[data-context-action="paste"]');
     const margin = 8;
     const clamp = (value, size, limit) => Math.max(margin, Math.min(value, limit - size - margin));
     const position = (element, x, y) => {
@@ -809,12 +807,25 @@
     };
     position(root, event.clientX, event.clientY);
 
+    let submenuCloseTimer;
+    function cancelSubmenuClose() {
+      if (submenuCloseTimer !== undefined) clearTimeout(submenuCloseTimer);
+      submenuCloseTimer = undefined;
+    }
     function hideSubmenu() {
+      cancelSubmenuClose();
       if (!submenu) return;
       submenu.hidden = true;
       newButton.setAttribute('aria-expanded', 'false');
     }
+    function scheduleSubmenuClose() {
+      cancelSubmenuClose();
+      if (!submenu || submenu.hidden) return;
+      // Allow a short pointer transit across the panel edges without flicker.
+      submenuCloseTimer = setTimeout(hideSubmenu, 160);
+    }
     function showSubmenu(focus = false) {
+      cancelSubmenuClose();
       if (!submenu || !writable()) return;
       submenu.hidden = false;
       newButton.setAttribute('aria-expanded', 'true');
@@ -831,7 +842,15 @@
       if (focus) submenu.querySelector('button')?.focus({preventScroll:true});
     }
     newButton?.addEventListener('mouseenter', () => showSubmenu());
-    refreshButton.addEventListener('mouseenter', hideSubmenu);
+    newButton?.addEventListener('mouseleave', scheduleSubmenuClose);
+    submenu?.addEventListener('mouseenter', cancelSubmenuClose);
+    submenu?.addEventListener('mouseleave', scheduleSubmenuClose);
+    menu.addEventListener('mouseleave', scheduleSubmenuClose);
+    // Paste and Refresh are sibling actions, not destinations in the New flyout.
+    for (const button of [pasteButton, refreshButton]) {
+      button?.addEventListener('mouseenter', hideSubmenu);
+      button?.addEventListener('focus', hideSubmenu);
+    }
     menu.addEventListener('click', e => {
       const action = e.target.closest('[data-context-action]')?.dataset.contextAction;
       if (!action) return;
@@ -845,8 +864,8 @@
       if (action === 'paste') { onPaste?.(); return; }
       const buttonId = {note:'workspaceNewNoteBtn', upload:'workspaceUploadBtn'}[action];
       const button = buttonId && page.querySelector('#' + buttonId);
-      if (button && !button.disabled && !button.closest('[hidden]')) {
-        button.focus({preventScroll:true});
+      if (button && !button.disabled && (action==='note'||!button.closest('[hidden]'))) {
+        if(action!=='note')button.focus({preventScroll:true});
         button.click();
       }
     });
@@ -1181,6 +1200,7 @@
 
     closeWorkspaceContextMenu();
     workspaceDropBinding?.abort();
+    workspacePdfBinding?.abort();
     const panel = mainContent;
     const request = ++folderRequest;
     activeWorkspaceFolderId = id;
@@ -1355,7 +1375,7 @@
     });
     page.addEventListener('click',event=>{
       if(!current()||isBusy()||event.defaultPrevented||event.button!==0)return;
-      if(event.target.closest('.workspace-entry-row,.workspace-toolbar,.workspace-browser-toolbar,.workspace-breadcrumb,.workspace-background-menu,button,a,input,select,textarea,label,[contenteditable]'))return;
+      if(event.target.closest('.workspace-entry-row,.workspace-toolbar,.workspace-explorer-header,.workspace-browser-toolbar,.workspace-breadcrumb,.workspace-background-menu,button,a,input,select,textarea,label,[contenteditable]'))return;
       selection.clear();syncSelection();
     });
   }
@@ -1388,10 +1408,27 @@
     panel.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
   }
 
+  function isWorkspaceImage(mime){
+    return ['image/png','image/jpeg','image/webp'].includes(mime);
+  }
+
+  // Snapshot only the displayed image rows, in the current search/sort order.
+  // The existing authenticated preview/download endpoints still authorize each request.
+  function workspaceImageGallery(page){
+    const images=[],seen=new Set();
+    for(const button of page.querySelectorAll('#workspaceEntryList .workspace-entry-open[data-item-type="file"]')){
+      const id=Number(button.dataset.itemId);
+      if(!Number.isSafeInteger(id)||id<=0||seen.has(id)||!isWorkspaceImage(button.dataset.mimeType))continue;
+      seen.add(id);images.push({id,name:button.dataset.itemName||'Image'});
+    }
+    return images;
+  }
+
   function openWorkspaceEntry(entry){
     if(entry.entry_type==='folder')openWorkspaceRoute(entry.id);
     else if(entry.entry_type==='note')openWorkspaceNote(entry.id);
     else if(entry.mime_type==='application/pdf')openWorkspacePdf(entry.id,entry.display_name);
+    else if(isWorkspaceImage(entry.mime_type))openWorkspaceImage(entry.id,entry.display_name);
     else window.open('/api/workspace/download/'+Number(entry.id),'_blank','noopener');
   }
 
@@ -1402,13 +1439,20 @@
     if(!current()||(rename&&!writable()))return;
     const date=value=>value&&Number.isFinite(new Date(value).getTime())?new Date(value).toLocaleString():'—';
     const isNote=entry.entry_type==='note';
+    const originalName=entry.display_name;
+    const dot=originalName.lastIndexOf('.');
+    // Match the backend's final-extension rule (a leading dot alone is not an extension).
+    const extension=!isNote&&dot>0?originalName.slice(dot):'';
+    const originalBase=extension?originalName.slice(0,-extension.length):originalName;
     const dialog=document.createElement('dialog');
     dialog.className='workspace-item-properties';
     dialog.setAttribute('aria-labelledby','workspaceItemPropertiesTitle');
     dialog.setAttribute('aria-modal','true');
     dialog.innerHTML=`<form>
       <header class="workspace-properties-header"><span class="workspace-entry-icon ${isNote?'is-note':'is-file'}">${isNote?'📝':'📄'}</span><h2 id="workspaceItemPropertiesTitle">${isNote?'Note':'File'} properties</h2><button type="button" class="workspace-properties-close" aria-label="Close">×</button></header>
-      <label class="workspace-properties-name">Name<input name="itemName" maxlength="${isNote?150:180}" required ${writable()?'':'readonly'}></label>
+      <label class="workspace-properties-name">Name<span class="workspace-properties-name-field">
+      <input name="itemName" maxlength="${isNote?150:180}" required ${writable()?'':'readonly'}>
+      ${extension?'<span class="workspace-properties-extension">'+escapeWorkspaceHtml(extension)+'</span>':''}</span></label>
       <dl><dt>Type</dt><dd>${escapeWorkspaceHtml(isNote?'Note':entry.mime_type||'File')}</dd>
       ${isNote?'':'<dt>Size</dt><dd>'+escapeWorkspaceHtml(formatWorkspaceSize(entry.file_size))+'</dd>'}
       <dt>Location</dt><dd>${escapeWorkspaceHtml('Workspace / '+getWorkspacePath(folder).map(f=>f.menu_name).join(' / '))}</dd>
@@ -1420,7 +1464,7 @@
       <button type="submit" class="workspace-btn workspace-btn-primary" ${writable()?'':'hidden'}>Save changes</button></footer>
       </form>`;
     const form=dialog.querySelector('form'),input=form.elements.itemName,save=form.querySelector('[type="submit"]'),error=form.querySelector('[role="alert"]');
-    input.value=entry.display_name;
+    input.value=originalBase;
     let saving=false;
     const close=()=>{if(!saving&&dialog.open)dialog.close();};
     dialog.querySelectorAll('[data-close-properties],.workspace-properties-close').forEach(button=>button.addEventListener('click',close));
@@ -1428,9 +1472,15 @@
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     form.addEventListener('submit',async e=>{
       e.preventDefault();if(saving||!writable()){error.hidden=false;error.textContent='Manage permission is required.';return;}
-      const name=input.value.trim();
-      if(!name){error.hidden=false;error.textContent='Enter a name.';return;}
-      if(name===entry.display_name){close();return;}
+      let base=input.value.trim();
+      if(!base){error.hidden=false;error.textContent='Enter a name.';return;}
+      if(base===originalBase){close();return;}
+      // Also accept a pasted/typed full name with the same extension, without doubling it.
+      if(extension&&base.toLowerCase().endsWith(extension.toLowerCase()))base=base.slice(0,-extension.length).trim();
+      if(!base||base==='.'||base==='..'){error.hidden=false;error.textContent='Enter a valid name.';return;}
+      const name=base+extension;
+      if(name.length>(isNote?150:180)){error.hidden=false;error.textContent='Name is too long.';return;}
+      if(name===originalName){close();return;}
       saving=true;save.disabled=true;error.hidden=true;
       try{
         const response=await fetch('/api/workspace/'+folderId+'/items/'+Number(entry.id)+'/rename',{
@@ -1601,6 +1651,53 @@
     }
   }
 
+  // Compact, Luqtech-themed Explorer controls. Icons are local, no external assets.
+  function workspaceExplorerIcon(name){
+    const paths={
+      back:'M19 12H5m7-7-7 7 7 7',forward:'M5 12h14m-7-7 7 7-7 7',
+      up:'M12 19V5m-7 7 7-7 7 7',refresh:'M20 11a8 8 0 1 0-2 6m2-13v7h-7',
+      folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9H3z',
+      search:'M21 21l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
+      plus:'M12 5v14M5 12h14',chevron:'m6 9 6 6 6-6',note:'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h8',
+      upload:'M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4',
+      copy:'M8 8h12v12H8zM16 8V4H4v12h4',paste:'M9 5H5v16h14V5h-4M9 3h6v4H9z',
+      download:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+      delete:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+      sort:'M7 20V4m-4 4 4-4 4 4M15 5h6m-6 6h4m-4 6h2',
+      more:'M4 12h.01M12 12h.01M20 12h.01',
+      maximize:'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5',
+      minimize:'M3 8h5V3m8 0v5h5M8 21v-5H3m13 5v-5h5'
+    };
+    return `<svg class="workspace-command-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name==='more'?3:1.7}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${paths[name]}"/></svg>`;
+  }
+  function workspaceExplorerButton(id,label,icon){
+    return `<button type="button" class="workspace-command-btn" id="${id}" title="${label}" aria-label="${label}" disabled>${workspaceExplorerIcon(icon)}</button>`;
+  }
+
+  function bindWorkspaceMoreMenu(page,signal){
+    const button=page.querySelector('#workspaceMoreBtn'),menu=page.querySelector('#workspaceMoreMenu');
+    const close=()=>{menu.hidden=true;button.setAttribute('aria-expanded','false');};
+    button.addEventListener('click',()=>{
+      if(!menu.hidden){close();return;}
+      closeWorkspaceUploadMenu(page);
+      menu.hidden=false;button.setAttribute('aria-expanded','true');
+      const rect=button.getBoundingClientRect();
+      menu.style.left=(Math.max(8,page.getBoundingClientRect().left,Math.min(rect.right-menu.offsetWidth,window.innerWidth-menu.offsetWidth-8))-rect.left)+'px';
+      menu.style.right='auto';
+    });
+    menu.addEventListener('click',event=>{
+      if(event.target.closest('button:not(:disabled)')){close();button.focus({preventScroll:true});}
+    });
+    document.addEventListener('pointerdown',event=>{
+      if(!event.target.closest?.('.workspace-more-wrap'))close();
+    },{signal});
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!menu.hidden){
+        event.preventDefault();close();button.focus({preventScroll:true});
+      }
+    },{signal,capture:true});
+  }
+
   function renderWorkspace(data) {
     if (!mainContent) return;
     const folder = data.folder || {};
@@ -1615,72 +1712,91 @@
 
     mainContent.innerHTML = `
       <section class="workspace-page">
-        <div class="workspace-breadcrumb">
-          <span>Workspace</span>
-          ${pathItems.map((item, index) => `
-            <span class="workspace-breadcrumb-separator">/</span>
-            <button type="button" class="workspace-crumb" data-crumb-id="${Number(item.id)}" ${index === pathItems.length - 1 ? 'aria-current="page"' : ''}>${escapeWorkspaceHtml(item.menu_name)}</button>
-          `).join('')}
-        </div>
-        <div class="workspace-heading">
-          <div class="workspace-heading-copy">
-            <div class="workspace-eyebrow">LUQTECH WORKSPACE</div>
-            <h1>${escapeWorkspaceHtml(folder.menu_name || 'Folder')}</h1>
-            <p>Urus folder, dokumen, fail dan nota dalam satu tempat.</p>
+        <header class="workspace-explorer-header" aria-label="Workspace navigation and commands">
+          <div class="workspace-navigation-row">
+            <div class="workspace-navigation-buttons" role="group" aria-label="Folder navigation">
+              ${workspaceExplorerButton('workspaceBack','Back','back')}
+              ${workspaceExplorerButton('workspaceForward','Forward','forward')}
+              ${workspaceExplorerButton('workspaceUp','Up to parent folder','up')}
+              ${workspaceExplorerButton('workspaceRefresh','Refresh folder','refresh')}
+            </div>
+            <nav class="workspace-breadcrumb" aria-label="Current folder path">
+              <span class="workspace-address-root">${workspaceExplorerIcon('folder')}<span>Workspace</span></span>
+              ${pathItems.map((item, index) => `
+                <span class="workspace-breadcrumb-separator" aria-hidden="true">›</span>
+                <button type="button" class="workspace-crumb" title="${escapeWorkspaceHtml(item.menu_name)}" data-crumb-id="${Number(item.id)}" ${index === pathItems.length - 1 ? 'aria-current="page"' : ''}>${escapeWorkspaceHtml(item.menu_name)}</button>
+              `).join('')}
+            </nav>
+            <label class="workspace-search-wrap">
+              ${workspaceExplorerIcon('search')}
+              <input type="search" id="workspaceSearch" aria-label="Search current folder" placeholder="Search ${escapeWorkspaceHtml(folder.menu_name || 'folder')}" autocomplete="off">
+            </label>
           </div>
-          <div class="workspace-toolbar" ${canManage?'':'hidden'}>
-            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceNewFolderBtn">＋ New Folder</button>
-            <div class="workspace-upload-wrap">
-              <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceUploadBtn" aria-expanded="false" aria-controls="workspaceUploadMenu" ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''}>＋ Upload ▾</button>
-              <div class="workspace-upload-menu" id="workspaceUploadMenu" hidden>
-                <button type="button" data-upload-choice="files">📄 Upload Files</button>
-                <button type="button" data-upload-choice="folder">📁 Upload Folder</button>
+          <div class="workspace-browser-toolbar" role="group" aria-label="Workspace commands">
+            <div class="workspace-toolbar" ${canManage?'':'hidden'}>
+              <div class="workspace-upload-wrap workspace-command-menu-wrap">
+                <button type="button" class="workspace-command-btn workspace-new-command" id="workspaceUploadBtn" aria-expanded="false" aria-controls="workspaceUploadMenu" ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''}>${workspaceExplorerIcon('plus')} <span>New</span> ${workspaceExplorerIcon('chevron')}</button>
+                <div class="workspace-upload-menu workspace-command-menu" id="workspaceUploadMenu" hidden>
+                  <button type="button" id="workspaceNewFolderBtn">${workspaceExplorerIcon('folder')} New Folder</button>
+                  <button type="button" data-upload-choice="files">${workspaceExplorerIcon('upload')} Upload Files</button>
+                  <button type="button" data-upload-choice="folder">${workspaceExplorerIcon('folder')} Upload Folder</button>
+                  <button type="button" id="workspaceNewNoteBtn">${workspaceExplorerIcon('note')} New Note</button>
+                </div>
+              </div>
+              <input type="file" id="workspaceFileInput" hidden multiple ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''} accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp">
+              <input type="file" id="workspaceFolderInput" hidden multiple webkitdirectory ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''}>
+            </div>
+            <div class="workspace-selection-controls" role="group" aria-label="Item actions">
+              ${workspaceExplorerButton('workspaceCopySelected','Copy selected','copy')}
+              ${workspaceExplorerButton('workspacePaste','Paste','paste')}
+              ${workspaceExplorerButton('workspaceDownloadSelected','Download selected','download')}
+              ${workspaceExplorerButton('workspaceDeleteSelected','Delete selected','delete')}
+            </div>
+            <label class="workspace-sort-wrap">
+              ${workspaceExplorerIcon('sort')} <span>Sort</span>
+              <select id="workspaceSort" aria-label="Sort workspace contents">
+                <option value="name-asc">Name (A–Z)</option>
+                <option value="name-desc">Name (Z–A)</option>
+                <option value="type">Type</option>
+                <option value="modified">Newest</option>
+                <option value="size">Size</option>
+              </select>
+            </label>
+            <div class="workspace-command-menu-wrap workspace-more-wrap">
+              <button type="button" class="workspace-command-btn" id="workspaceMoreBtn" title="More options" aria-label="More options" aria-expanded="false" aria-controls="workspaceMoreMenu">${workspaceExplorerIcon('more')}</button>
+              <div class="workspace-command-menu" id="workspaceMoreMenu" hidden>
+                <button type="button" id="workspaceSelectAll">Select all</button>
+                <button type="button" id="workspaceClearSelected">Clear selection</button>
               </div>
             </div>
-            <button type="button" class="workspace-btn workspace-btn-primary" id="workspaceNewNoteBtn">＋ New Note</button>
-            <input type="file" id="workspaceFileInput" hidden multiple ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''} accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp">
-            <input type="file" id="workspaceFolderInput" hidden multiple webkitdirectory ${(workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)?'disabled':''}>
+            <div class="workspace-parent-drop workspace-parent-drop-top" id="workspaceParentDropTop" aria-hidden="true">
+              ${workspaceExplorerIcon('upload')}
+              <span class="workspace-parent-drop-copy"><strong>Drop into current folder</strong><small>${escapeWorkspaceHtml(folder.menu_name || 'Folder')}</small></span>
+            </div>
           </div>
-        </div>
-
-        <div class="workspace-browser-toolbar">
-          <label class="workspace-search-wrap">
-            <span aria-hidden="true">⌕</span>
-            <input type="search" id="workspaceSearch" placeholder="Cari dalam folder ini..." autocomplete="off">
-          </label>
-          <label class="workspace-sort-wrap">
-            <span>Susun:</span>
-            <select id="workspaceSort" aria-label="Susun kandungan Workspace">
-              <option value="name-asc">Nama (A–Z)</option>
-              <option value="name-desc">Nama (Z–A)</option>
-              <option value="type">Jenis</option>
-              <option value="modified">Terbaharu</option>
-              <option value="size">Saiz</option>
-            </select>
-          </label>
-          <div class="workspace-selection-controls">
-            <button type="button" class="workspace-btn workspace-btn-secondary workspace-select-all" id="workspaceSelectAll">Select all</button>
-            <span id="workspaceSelectedCount" role="status" hidden></span>
-            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceDownloadSelected" hidden>Download</button>
-            <button type="button" class="workspace-btn workspace-btn-danger" id="workspaceDeleteSelected" hidden>Delete</button>
-            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceCopySelected" hidden>Copy</button>
-            <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceClearSelected" hidden>Clear</button>
-          </div>
-          <div class="workspace-drop-feedback">
-            <span class="workspace-entry-count" id="workspaceEntryCount">${entries.length} item</span>
-            <span class="workspace-drop-message" id="workspaceDropMessage" aria-hidden="true" hidden>↑ Drop files &amp; folders here</span>
-          </div>
-        </div>
+        </header>
 
         <div class="workspace-section workspace-unified-section" id="workspaceDropZone">
-          <div class="workspace-entry-list" id="workspaceEntryList"></div>
+          <div class="workspace-list-scroll" role="region" aria-label="Workspace files and folders" tabindex="0">
+            <div class="workspace-entry-list" id="workspaceEntryList"></div>
+            <div class="workspace-parent-drop workspace-parent-drop-side" id="workspaceParentDropSide" aria-hidden="true">
+              ${workspaceExplorerIcon('upload')}
+            </div>
+          </div>
           <div class="workspace-drop-overlay" id="workspaceDropOverlay" aria-hidden="true" hidden></div>
         </div>
         <div class="workspace-status" id="workspaceStatus" role="status"></div>
+        <footer class="workspace-explorer-status">
+          <span class="workspace-entry-count" id="workspaceEntryCount" role="status">${entries.length} items</span>
+          <span id="workspaceSelectedCount" role="status" hidden></span>
+          <span class="workspace-drop-message" id="workspaceDropMessage" aria-hidden="true" hidden>↑ Drop files &amp; folders here</span>
+        </footer>
       </section>`;
 
     const page = mainContent.querySelector('.workspace-page');
     const renderedFolderId = Number(folder.id);
+    const address=page.querySelector('.workspace-breadcrumb');
+    address.scrollLeft=address.scrollWidth; // Keep the current folder visible for long paths.
     const list = document.getElementById('workspaceEntryList');
     const search = document.getElementById('workspaceSearch');
     const sort = document.getElementById('workspaceSort');
@@ -1698,6 +1814,14 @@
     const selectAll=page.querySelector('#workspaceSelectAll'),selectedCount=page.querySelector('#workspaceSelectedCount');
     const downloadSelected=page.querySelector('#workspaceDownloadSelected');
     const copySelected=page.querySelector('#workspaceCopySelected'),deleteSelected=page.querySelector('#workspaceDeleteSelected'),clearSelected=page.querySelector('#workspaceClearSelected');
+    const pasteSelected=page.querySelector('#workspacePaste');
+    const navBack=page.querySelector('#workspaceBack'),navForward=page.querySelector('#workspaceForward');
+    const navUp=page.querySelector('#workspaceUp'),navRefresh=page.querySelector('#workspaceRefresh');
+    const newButton=page.querySelector('#workspaceUploadBtn');
+    const toolbar=page.querySelector('.workspace-toolbar');
+    const parentId=Number(folder.parent_id);
+    const writeBusy=()=>workspaceDeleteBusy||workspaceUploadBusy||workspacePasteBusy;
+    const canCreate=()=>current()&&canManage&&Boolean(workspaceWritableUploadFolder(renderedFolderId))&&!writeBusy();
     function syncSelection(){
       const selected=selection.entries(),visual=selection.visualEntries(),count=selected.length,eligible=selection.eligibleCount();
       const keys=new Set(visual.map(workspaceEntryKey));
@@ -1710,13 +1834,20 @@
         if(input){input.checked=checked;input.disabled=!entry||!canRead(entry)||workspaceDeleteBusy; }
         syncWorkspaceQuickDownload(row,entry,canRead,Boolean(workspaceDownloadController),workspaceDeleteBusy);
       });
-      selectAll.hidden=!eligible;selectAll.disabled=workspaceDeleteBusy;
-      selectAll.textContent=visual.length&&visual.length===eligible?'Deselect all':'Select all';
+      selectAll.disabled=!eligible||workspaceDeleteBusy;
       selectedCount.hidden=!visual.length;selectedCount.textContent=visual.length+' selected'+(count?'':' (view)');
-      downloadSelected.hidden=!visual.length;downloadSelected.disabled=(Boolean(workspaceDownloadController)&&!(visual.length===1&&visual[0].entry_type==='file'))||!current();
-      deleteSelected.hidden=!count;deleteSelected.disabled=workspaceDeleteBusy||workspaceUploadBusy||workspacePasteBusy;
-      copySelected.hidden=!count;copySelected.disabled=workspaceDeleteBusy||workspaceUploadBusy||workspacePasteBusy;
-      clearSelected.hidden=!visual.length;clearSelected.disabled=workspaceDeleteBusy;
+      downloadSelected.disabled=!visual.length||workspaceDeleteBusy||(Boolean(workspaceDownloadController)&&!(visual.length===1&&visual[0].entry_type==='file'))||!current();
+      deleteSelected.disabled=!count||writeBusy();
+      copySelected.disabled=!count||writeBusy();
+      pasteSelected.disabled=!current()||!canPasteWorkspaceFolder(folder);
+      clearSelected.disabled=!visual.length||workspaceDeleteBusy;
+      toolbar.hidden=!canManage||!current()||!canWriteWorkspace()||!workspaceWritableUploadFolder(renderedFolderId);
+      newButton.disabled=!canCreate();
+      if(newButton.disabled)closeWorkspaceUploadMenu(page);
+      navBack.disabled=!current()||!workspaceHistoryDestination(-1);
+      navForward.disabled=!current()||!workspaceHistoryDestination(1);
+      navUp.disabled=!current()||!visibleFolder(parentId);
+      navRefresh.disabled=!current()||writeBusy();
     }
     const remove=targets=>deleteWorkspaceEntries(page,renderedFolderId,targets,canSelect,()=>{
       selection.clear();if(current())syncSelection();
@@ -1725,12 +1856,13 @@
       const row=target.closest?.('[data-workspace-entry-key]');
       return row&&list.contains(row)?entriesByKey.get(row.dataset.workspaceEntryKey):null;
     };
-    const selectToggle=()=>{if(selection.visualEntries().length===selection.eligibleCount())selection.clear();else selection.all();syncSelection();};
+    const selectToggle=()=>{selection.all();syncSelection();};
     selectAll.addEventListener('click',selectToggle);
     clearSelected.addEventListener('click',()=>{selection.clear();syncSelection();});
     deleteSelected.addEventListener('click',()=>void remove(selection.entries()));
-    const copy=targets=>{if(!workspacePasteBusy&&!workspaceDeleteBusy&&!workspaceUploadBusy)copyWorkspaceEntries(folder,targets,canSelect);};
+    const copy=targets=>{if(!workspacePasteBusy&&!workspaceDeleteBusy&&!workspaceUploadBusy)copyWorkspaceEntries(folder,targets,canSelect);syncSelection();};
     copySelected.addEventListener('click',()=>copy(selection.entries()));
+    pasteSelected.addEventListener('click',()=>{if(current())void pasteWorkspaceFolder(page,folder);});
     const download=targets=>{
       if(current()&&targets.length&&targets.every(canRead))void downloadWorkspaceEntries(renderedFolderId,targets);
     };
@@ -1788,7 +1920,7 @@
         });
         return;
       }
-      if(!event.target.closest?.('.workspace-toolbar,.workspace-browser-toolbar,button,a,input,select,textarea,label')){
+      if(!event.target.closest?.('.workspace-explorer-header,.workspace-toolbar,.workspace-browser-toolbar,button,a,input,select,textarea,label')){
         selection.clear();syncSelection();
       }
       showWorkspaceContextMenu(event,page,renderedFolderId,canManage,quickFolder.start,
@@ -1843,7 +1975,7 @@
       for(const entry of entries)entriesByKey.set(workspaceEntryKey(entry),entry);
       selection.setVisible(visible);
       const count = document.getElementById('workspaceEntryCount');
-      if (count) count.textContent = `${visible.length} daripada ${entries.length} item`;
+      if (count) count.textContent = query ? `${visible.length} of ${entries.length} items` : `${entries.length} ${entries.length===1?'item':'items'}`;
       if (!list) return;
       if (!visible.length) {
         list.innerHTML = entries.length
@@ -1875,7 +2007,7 @@
         return `
           <div class="workspace-entry-row" data-workspace-item-row="${Number(entry.id)}" data-workspace-entry-key="${entryKey}">
             ${checkbox}
-            <span class="workspace-entry-icon ${isNote ? 'is-note' : 'is-file'}">${isNote ? '📝' : (entry.mime_type === 'application/pdf' ? '📕' : '📄')}</span>
+            <span class="workspace-entry-icon ${isNote ? 'is-note' : isWorkspaceImage(entry.mime_type) ? 'is-image' : 'is-file'}">${isNote ? '📝' : (entry.mime_type === 'application/pdf' ? '📕' : isWorkspaceImage(entry.mime_type) ? '🖼️' : '📄')}</span>
             <button type="button" class="workspace-entry-open" data-item-id="${Number(entry.id)}" data-item-type="${isNote ? 'note' : 'file'}" data-mime-type="${escapeWorkspaceHtml(entry.mime_type || '')}" data-item-name="${escapeWorkspaceHtml(entry.display_name)}">
               <strong>${escapeWorkspaceHtml(entry.display_name)}</strong>
               <small>${detail}</small>
@@ -1902,11 +2034,20 @@
 
     mainContent.querySelectorAll('[data-crumb-id]').forEach(button =>
       button.addEventListener('click', () => openWorkspaceRoute(button.dataset.crumbId)));
-    document.getElementById('workspaceNewFolderBtn')?.addEventListener('click', () => showCustomModal(null,null,'general',folder));
+    navBack.addEventListener('click',()=>{if(current()&&workspaceHistoryDestination(-1))history.back();});
+    navForward.addEventListener('click',()=>{if(current()&&workspaceHistoryDestination(1))history.forward();});
+    navUp.addEventListener('click',()=>{if(current()&&visibleFolder(parentId))openWorkspaceRoute(parentId);});
+    navRefresh.addEventListener('click',()=>{if(current()&&!writeBusy())void renderRoute();});
+    document.getElementById('workspaceNewFolderBtn')?.addEventListener('click', () => {
+      if(!canCreate())return;
+      closeWorkspaceUploadMenu(page);
+      showCustomModal(null,null,'general',folder);
+    });
     bindWorkspaceUploadMenu(page,renderedFolderId,canManage);
     if(workspaceDropBinding){
       workspaceSelectionRefresh=syncSelection;
       const signal=workspaceDropBinding.signal;
+      bindWorkspaceMoreMenu(page,signal);
       document.addEventListener('keydown',handleSelectionKeys,{signal});
       // Clicking the content panel's padding still clears the selection.
       mainContent.addEventListener('click',event=>{
@@ -1916,46 +2057,241 @@
       },{signal});
       signal.addEventListener('abort',()=>{if(workspaceSelectionRefresh===syncSelection)workspaceSelectionRefresh=null;},{once:true});
     }
-    document.getElementById('workspaceNewNoteBtn')?.addEventListener('click', createWorkspaceNote);
+    document.getElementById('workspaceNewNoteBtn')?.addEventListener('click',()=>{if(canCreate()){closeWorkspaceUploadMenu(page);void createWorkspaceNote();}});
     search?.addEventListener('input', drawEntries);
     sort?.addEventListener('change', drawEntries);
     drawEntries();
   }
 
+  function openWorkspaceImage(itemId,itemName){
+    const id=Number(itemId);
+    const page=mainContent?.querySelector('.workspace-page');
+    if(!page||!Number.isSafeInteger(id)||id<=0||setupMode()||
+       mainContent.querySelector('.workspace-image-viewer[open]'))return;
+    const gallery=workspaceImageGallery(page);
+    let index=gallery.findIndex(entry=>entry.id===id);
+    if(index<0)return;
+    closeWorkspaceContextMenu();
+    const dialog=document.createElement('dialog');
+    dialog.className='workspace-image-viewer';
+    dialog.setAttribute('aria-modal','true');
+    dialog.setAttribute('aria-labelledby','workspaceImageTitle');
+    dialog.innerHTML=`
+      <header class="workspace-image-toolbar">
+        <h2 id="workspaceImageTitle" title="${escapeWorkspaceHtml(itemName)}">🖼️ ${escapeWorkspaceHtml(itemName)}</h2>
+        <div class="workspace-image-actions">
+          <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceImageZoom" aria-pressed="false" disabled>Actual size</button>
+          <a class="workspace-btn workspace-btn-secondary" id="workspaceImageDownload" href="/api/workspace/download/${id}">↓ Download</a>
+          <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceImageClose" autofocus>× Close</button>
+        </div>
+      </header>
+      <div class="workspace-image-stage" role="region" aria-label="Image preview" tabindex="0">
+        <p class="workspace-image-status" role="status">Loading image…</p>
+      </div>
+      <footer class="workspace-image-navigation" aria-label="Image navigation">
+        <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceImagePrevious" title="Previous image (Left arrow)">‹ Previous</button>
+        <span class="workspace-image-position" id="workspaceImagePosition" role="status" aria-live="polite"></span>
+        <button type="button" class="workspace-btn workspace-btn-secondary" id="workspaceImageNext" title="Next image (Right arrow)">Next ›</button>
+      </footer>`;
+    const stage=dialog.querySelector('.workspace-image-stage'),title=dialog.querySelector('#workspaceImageTitle');
+    const status=dialog.querySelector('.workspace-image-status'),zoom=dialog.querySelector('#workspaceImageZoom');
+    const previous=dialog.querySelector('#workspaceImagePrevious'),next=dialog.querySelector('#workspaceImageNext');
+    const position=dialog.querySelector('#workspaceImagePosition'),download=dialog.querySelector('#workspaceImageDownload');
+    const closeButton=dialog.querySelector('#workspaceImageClose');
+    const signal=workspaceDropBinding?.signal||routeLifetime.signal;
+    let image=null;
+    const close=()=>{if(dialog.open)dialog.close();};
+    const releaseImage=()=>{
+      const old=image;image=null;
+      if(old){old.removeAttribute('src');old.remove();}
+    };
+    const cleanup=()=>{
+      signal.removeEventListener('abort',close);
+      releaseImage();
+      dialog.remove();
+    };
+    dialog.addEventListener('close',cleanup,{once:true});
+    dialog.addEventListener('contextmenu',event=>event.stopPropagation());
+    closeButton.addEventListener('click',close);
+
+    function showImage(){
+      const entry=gallery[index];
+      if(!dialog.open||signal.aborted||!entry)return;
+      releaseImage();
+      title.textContent='🖼️ '+entry.name;title.title=entry.name;
+      download.href='/api/workspace/download/'+entry.id;
+      position.textContent=(index+1)+' / '+gallery.length;
+      const focused=document.activeElement;
+      previous.disabled=index===0;next.disabled=index===gallery.length-1;
+      if(focused===previous&&previous.disabled)(next.disabled?closeButton:next).focus();
+      if(focused===next&&next.disabled)(previous.disabled?closeButton:previous).focus();
+      stage.classList.remove('is-actual-size');
+      stage.scrollTop=0;stage.scrollLeft=0;
+      zoom.disabled=true;zoom.setAttribute('aria-pressed','false');zoom.textContent='Actual size';
+      if(focused===zoom)stage.focus({preventScroll:true});
+      status.textContent='Loading image…';status.hidden=false;
+
+      // A separate element per request prevents a late load/error from an older
+      // image from changing the currently displayed picture or loading status.
+      const candidate=document.createElement('img');
+      candidate.alt=entry.name;candidate.draggable=false;candidate.hidden=true;
+      image=candidate;stage.appendChild(candidate);
+      const current=()=>dialog.open&&!signal.aborted&&image===candidate;
+      candidate.addEventListener('load',()=>{
+        if(!current())return;
+        status.hidden=true;candidate.hidden=false;zoom.disabled=false;
+      });
+      candidate.addEventListener('error',()=>{
+        if(!current())return;
+        candidate.hidden=true;zoom.disabled=true;status.hidden=false;
+        status.textContent='Image preview unavailable. The file may be missing, damaged, or no longer accessible.';
+      });
+      // An authenticated image request, not a download or public storage URL.
+      candidate.src='/api/workspace/preview/'+entry.id;
+    }
+    function step(delta){
+      const target=index+delta;
+      if(!dialog.open||signal.aborted||target<0||target>=gallery.length)return;
+      index=target;showImage();
+    }
+    previous.addEventListener('click',()=>step(-1));
+    next.addEventListener('click',()=>step(1));
+    dialog.addEventListener('keydown',event=>{
+      if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
+         !['ArrowLeft','ArrowRight'].includes(event.key))return;
+      event.preventDefault();event.stopPropagation();
+      step(event.key==='ArrowLeft'?-1:1);
+    });
+    zoom.addEventListener('click',()=>{
+      const actual=stage.classList.toggle('is-actual-size');
+      zoom.setAttribute('aria-pressed',String(actual));
+      zoom.textContent=actual?'Fit to window':'Actual size';
+      stage.scrollTop=0;stage.scrollLeft=0;
+    });
+    mainContent.appendChild(dialog);
+    dialog.showModal();
+    signal.addEventListener('abort',close,{once:true});
+    showImage();
+  }
+
   async function openWorkspacePdf(itemId, itemName) {
-    const panel = mainContent;
-    if (!mainContent) return;
+    const folderId = Number(activeWorkspaceFolderId);
+    const id = Number(itemId);
+    if (!mainContent || !Number.isSafeInteger(id) || id<=0 || !visibleFolder(folderId)) return;
     closeWorkspaceContextMenu();
     workspaceDropBinding?.abort();
-    const folderId = activeWorkspaceFolderId;
-    const canManage=customMenus.some(m=>Number(m.id)===Number(folderId)&&m.can_manage_content)&&!['setup','read_only'].includes(accessState.mode);
+    workspacePdfBinding?.abort();
+    const folder = customMenus.find(m=>Number(m.id)===folderId);
+    const pathItems = getWorkspacePath(folder);
+    const canManage=()=>visibleFolder(folderId)&&canWriteWorkspace()&&customMenus.some(m=>Number(m.id)===folderId&&m.can_manage_content);
+
     mainContent.innerHTML = `
-      <section class="workspace-pdf-viewer">
-        <div class="workspace-pdf-toolbar">
-          <button type="button" class="workspace-btn workspace-btn-secondary" id="pdfBackBtn">← Kembali</button>
-          <div class="workspace-pdf-title" title="${escapeWorkspaceHtml(itemName)}">📕 ${escapeWorkspaceHtml(itemName)}</div>
-          <div class="workspace-pdf-actions">
-            <a class="workspace-btn workspace-btn-secondary" href="/api/workspace/download/${Number(itemId)}">↓ Download</a>
-            <button type="button" ${canManage?'':'hidden'} class="workspace-btn workspace-btn-danger" id="pdfDeleteBtn">× Delete</button>
+      <section class="workspace-pdf-viewer" aria-label="PDF preview">
+        <header class="workspace-pdf-header" aria-label="PDF navigation and commands">
+          <div class="workspace-navigation-row">
+            <button type="button" class="workspace-command-btn" id="pdfBackBtn" title="Back to folder" aria-label="Back to folder">${workspaceExplorerIcon('back')}</button>
+            <nav class="workspace-breadcrumb" aria-label="Current folder path">
+              <span class="workspace-address-root">${workspaceExplorerIcon('folder')}<span>Workspace</span></span>
+              ${pathItems.map(item=>`
+                <span class="workspace-breadcrumb-separator" aria-hidden="true">›</span>
+                <button type="button" class="workspace-crumb" data-pdf-crumb-id="${Number(item.id)}" title="${escapeWorkspaceHtml(item.menu_name)}">${escapeWorkspaceHtml(item.menu_name)}</button>
+              `).join('')}
+            </nav>
           </div>
-        </div>
-        <iframe class="workspace-pdf-frame" title="PDF preview: ${escapeWorkspaceHtml(itemName)}" src="/api/workspace/preview/${Number(itemId)}"></iframe>
+          <div class="workspace-pdf-toolbar">
+            <div class="workspace-pdf-title" title="${escapeWorkspaceHtml(itemName)}">
+              <span class="workspace-pdf-file-icon" aria-hidden="true">${workspaceExplorerIcon('note')}</span>
+              <span class="workspace-pdf-filename">${escapeWorkspaceHtml(itemName)}</span>
+            </div>
+            <div class="workspace-pdf-actions" role="group" aria-label="PDF actions">
+              <a class="workspace-command-btn" id="pdfDownloadBtn" title="Download file" aria-label="Download file" href="/api/workspace/download/${id}">${workspaceExplorerIcon('download')}</a>
+              <button type="button" ${canManage()?'':'hidden'} class="workspace-command-btn workspace-pdf-delete" id="pdfDeleteBtn" title="Delete file" aria-label="Delete file">${workspaceExplorerIcon('delete')}</button>
+              <button type="button" class="workspace-command-btn workspace-pdf-maximize" id="pdfFullscreenBtn" title="Full screen" aria-label="Full screen" aria-pressed="false">${workspaceExplorerIcon('maximize')}</button>
+            </div>
+          </div>
+        </header>
+        <iframe class="workspace-pdf-frame" title="PDF preview: ${escapeWorkspaceHtml(itemName)}" src="/api/workspace/preview/${id}"></iframe>
       </section>`;
-    document.getElementById('pdfBackBtn')?.addEventListener('click', () => loadWorkspaceFolder(folderId));
-    document.getElementById('pdfDeleteBtn')?.addEventListener('click', async () => {
-      const ok = window.confirm(`Padam "${itemName}"? Tindakan ini tidak boleh dibuat asal.`);
-      if (!ok) return;
-      try {
-        const response = await fetch(`/api/workspace/items/${Number(itemId)}`, { method: 'DELETE' });
-        const result = await response.json();
-      if (!panel.isConnected) return;
-        if (!response.ok || !result.success) throw new Error(result.message || 'Gagal memadam fail.');
-        await loadWorkspaceFolder(folderId);
-      } catch (error) {
-      if (!panel.isConnected) return;
-        window.alert(error.message || 'Gagal memadam fail.');
+
+    const page=mainContent.querySelector('.workspace-pdf-viewer');
+    const back=page.querySelector('#pdfBackBtn');
+    const address=page.querySelector('.workspace-breadcrumb');
+    const download=page.querySelector('#pdfDownloadBtn');
+    const remove=page.querySelector('#pdfDeleteBtn');
+    const fullscreen=page.querySelector('#pdfFullscreenBtn');
+    const binding=new AbortController();
+    workspacePdfBinding=binding;
+    const signal=binding.signal;
+    const current=()=>!signal.aborted&&page.isConnected&&activeWorkspaceFolderId===folderId;
+    const readable=()=>current()&&visibleFolder(folderId);
+    let deleting=false;
+
+    // Focus mode enlarges the existing iframe without reloading or changing
+    // the user's saved sidebar preference. Keep the global header/session UI.
+    function setFullscreen(expanded){
+      page.classList.toggle('is-pdf-fullscreen',expanded);
+      const label=expanded?'Exit full screen':'Full screen';
+      fullscreen.title=label;
+      fullscreen.setAttribute('aria-label',label);
+      fullscreen.setAttribute('aria-pressed',String(expanded));
+      fullscreen.innerHTML=workspaceExplorerIcon(expanded?'minimize':'maximize');
+    }
+    function syncActions(){
+      if(!current())return;
+      if(!readable()){
+        binding.abort();
+        page.remove(); // Stop displaying the preview after known access loss.
+        navigate(setupMode()?'access':'workspacehome',true);
+        return;
       }
-    });
+      remove.hidden=!canManage();
+      remove.disabled=deleting;
+    }
+    workspacePdfRefresh=syncActions;
+    signal.addEventListener('abort',()=>{
+      if(workspacePdfBinding===binding)workspacePdfBinding=null;
+      if(workspacePdfRefresh===syncActions)workspacePdfRefresh=null;
+      setFullscreen(false);
+    },{once:true});
+    routeLifetime.signal.addEventListener('abort',()=>binding.abort(),{once:true,signal});
+    address.scrollLeft=address.scrollWidth;
+    back.addEventListener('click',()=>{if(readable())loadWorkspaceFolder(folderId);},{signal});
+    address.addEventListener('click',event=>{
+      const crumb=event.target.closest('[data-pdf-crumb-id]');
+      if(!crumb||!readable())return;
+      const destination=Number(crumb.dataset.pdfCrumbId);
+      if(!pathItems.some(item=>Number(item.id)===destination)||!visibleFolder(destination))return;
+      if(destination===folderId)loadWorkspaceFolder(folderId);
+      else openWorkspaceRoute(destination);
+    },{signal});
+    download.addEventListener('click',event=>{if(!readable())event.preventDefault();},{signal});
+    fullscreen.addEventListener('click',()=>{
+      if(readable())setFullscreen(!page.classList.contains('is-pdf-fullscreen'));
+    },{signal});
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&current()&&page.classList.contains('is-pdf-fullscreen')&&!event.defaultPrevented){
+        setFullscreen(false);
+        fullscreen.focus({preventScroll:true});
+      }
+    },{signal});
+    remove.addEventListener('click',async()=>{
+      if(!readable()||!canManage()||deleting)return;
+      const ok=window.confirm(`Padam "${itemName}"? Tindakan ini tidak boleh dibuat asal.`);
+      if(!ok||!readable()||!canManage())return;
+      deleting=true;syncActions();
+      try{
+        const response=await fetch(`/api/workspace/items/${id}`,{method:'DELETE'});
+        const result=await response.json();
+        if(!current())return;
+        if(!response.ok||!result.success)throw new Error(result.message||'Gagal memadam fail.');
+        if(readable())await loadWorkspaceFolder(folderId);
+      }catch(error){
+        if(current())window.alert(error.message||'Gagal memadam fail.');
+      }finally{
+        deleting=false;
+        if(current())syncActions();
+      }
+    },{signal});
   }
 
   function formatWorkspaceSize(bytes) {
@@ -2134,8 +2470,6 @@
     for(const id of ['workspaceFileInput','workspaceFolderInput','workspaceUploadBtn']){
       const control=page?.querySelector('#'+id);if(control)control.disabled=busy;
     }
-    const button=page?.querySelector('#workspaceUploadBtn');
-    if(!busy&&button)button.textContent='＋ Upload ▾';
     workspaceSelectionRefresh?.();
   }
 
@@ -2158,7 +2492,7 @@
       if(!valid()||workspaceUploadBusy||workspaceDeleteBusy||workspacePasteBusy)return;
       menu.hidden=false;
       const rect=wrap.getBoundingClientRect();
-      const left=Math.max(8,Math.min(rect.right-menu.offsetWidth,window.innerWidth-menu.offsetWidth-8));
+      const left=Math.max(8,Math.min(rect.left,window.innerWidth-menu.offsetWidth-8));
       menu.style.left=(left-rect.left)+'px';
       menu.style.right='auto';
       button.setAttribute('aria-expanded','true');
@@ -2187,8 +2521,10 @@
     return customMenus.find(m=>Number(m.id)===id&&m.menu_type==='folder'&&m.can_manage_content===true)||null;
   }
 
-  function resolveWorkspaceUploadDrop(element,zone,originId){
+  function resolveWorkspaceUploadDrop(element,zone,originId,parentTargets=[]){
     if(!element)return null;
+    const surface=parentTargets.find(target=>target.contains(element));
+    if(surface)return {id:originId,row:null,surface};
     if(zone.contains(element)){
       const row=element.closest?.('[data-workspace-folder-row]');
       // A folder row is an explicit destination, even if access is denied.
@@ -2207,45 +2543,67 @@
     const zone=page.querySelector('#workspaceDropZone');
     const overlay=page.querySelector('#workspaceDropOverlay');
     const message=page.querySelector('#workspaceDropMessage');
+    const parentTargets=[page.querySelector('#workspaceParentDropTop'),page.querySelector('#workspaceParentDropSide')].filter(Boolean);
     if(!zone||!overlay)return;
     const binding=new AbortController();
     workspaceDropBinding=binding;
     const options={capture:true,signal:binding.signal};
-    let highlighted=null;
-    const showBackground=show=>{
-      overlay.hidden=!show;
-      if(message)message.hidden=!show;
+    let highlighted=null,activeSurface=null;
+    const showZones=show=>{
+      for(const target of parentTargets)target.classList[show?'add':'remove']('is-parent-drop-ready');
     };
-    const clear=()=>{
-      showBackground(false);
+    const clearTarget=()=>{
+      overlay.hidden=true;
+      if(message)message.hidden=true;
       highlighted?.classList.remove('is-upload-drop-target');
-      highlighted=null;
+      activeSurface?.classList.remove('is-parent-drop-active');
+      highlighted=null;activeSurface=null;
     };
+    const clear=()=>{clearTarget();showZones(false);};
     binding.signal.addEventListener('abort',clear,{once:true});
     routeLifetime.signal.addEventListener('abort',()=>binding.abort(),{once:true,signal:binding.signal});
     const current=()=>!binding.signal.aborted&&page.isConnected&&folderId===activeWorkspaceFolderId&&!setupMode();
     const allowed=destination=>Boolean(destination&&current()&&!workspaceUploadBusy&&!workspaceDeleteBusy&&!workspacePasteBusy&&
       (destination.id!==folderId||canManage)&&workspaceWritableUploadFolder(destination.id));
-    const resolve=element=>resolveWorkspaceUploadDrop(element,zone,folderId);
-    // Capture external drops before internal Luqtech folder-row move handlers.
-    document.addEventListener('dragover',event=>{
-      if(!current()||!workspaceExternalDrop(event.dataTransfer)){clear();return;}
-      event.preventDefault();
-      const destination=resolve(event.target);
-      const accept=allowed(destination);
-      event.dataTransfer.dropEffect=accept?'copy':'none';
-      if(!accept){clear();return;}
-      closeWorkspaceUploadMenu(page);
+    const resolve=element=>resolveWorkspaceUploadDrop(element,zone,folderId,parentTargets);
+    const showDestination=destination=>{
+      const target=workspaceWritableUploadFolder(destination.id);
       if(highlighted!==destination.row){
         highlighted?.classList.remove('is-upload-drop-target');
         highlighted=destination.row;
         highlighted?.classList.add('is-upload-drop-target');
       }
-      showBackground(!destination.row);
+      if(activeSurface!==(destination.surface||null)){
+        activeSurface?.classList.remove('is-parent-drop-active');
+        activeSurface=destination.surface||null;
+        activeSurface?.classList.add('is-parent-drop-active');
+      }
+      overlay.hidden=Boolean(destination.row);
+      if(message){
+        const name=target.menu_name||'Current folder';
+        message.textContent='↑ Drop into: '+name;
+        message.title=name;
+        message.hidden=false;
+      }
+    };
+    // Capture external drops before internal Luqtech folder-row move handlers.
+    // Keep both invisible parent targets active during writable external drags.
+    // Only the main overlay or specific destination row provides visual feedback.
+    document.addEventListener('dragover',event=>{
+      if(!current()||!workspaceExternalDrop(event.dataTransfer)){clear();return;}
+      event.preventDefault();
+      showZones(allowed({id:folderId}));
+      const destination=resolve(event.target);
+      const accept=allowed(destination);
+      event.dataTransfer.dropEffect=accept?'copy':'none';
+      if(!accept){clearTarget();return;}
+      closeWorkspaceUploadMenu(page);
+      showDestination(destination);
     },options);
     document.addEventListener('dragleave',event=>{
+      if(!event.relatedTarget||!current()){clear();return;}
       const next=resolve(event.relatedTarget);
-      if(!allowed(next)||next.row!==highlighted)clear();
+      if(!allowed(next)||next.row!==highlighted||(next.surface||null)!==activeSurface)clearTarget();
     },options);
     document.addEventListener('dragend',clear,options);
     document.addEventListener('keydown',event=>{if(event.key==='Escape')clear();},options);
@@ -2322,7 +2680,6 @@
     workspaceUploadBusy=true;
     closeWorkspaceUploadMenu(page);
     setWorkspaceUploadControls(page,true);
-    const button=page.querySelector('#workspaceUploadBtn');
     const failed=[],unconfirmed=[];
     const folderIds=new Map(),createdIds=new Set();
     let uploaded=0,attempted=0,stopReason='',folderCreationStarted=false;
@@ -2337,7 +2694,6 @@
           if(!writable()){stopReason='Folder is no longer writable.';break;}
           const parentId=dir.parentKey===null?folderId:folderIds.get(dir.parentKey);
           if(!parentId){stopReason='Parent folder could not be created.';break;}
-          if(button)button.textContent=`Creating ${folderIds.size+1}/${plan.directories.length}…`;
           report(`Creating folder ${folderIds.size+1} of ${plan.directories.length}: ${dir.key}`);
           folderCreationStarted=true;
           try{
@@ -2360,7 +2716,6 @@
         const uploadId=parentKey===null?folderId:folderIds.get(parentKey);
         if(!uploadId){stopReason='Destination folder could not be created.';break;}
         attempted++;
-        if(button)button.textContent=`Uploading ${attempted}/${total}…`;
         report(`Uploading ${attempted} of ${total}: ${label}`);
         if(file.size>25*1024*1024){
           failed.push(`${label}: Exceeds the 25 MB per-file limit.`);
@@ -2582,6 +2937,7 @@
         more.addEventListener('click', event => {
           event.stopPropagation();
           const willOpen = dropdown.hidden;
+          closeCustomMenuDropdown();
           document.querySelectorAll('.custom-menu-item-dropdown').forEach(menuDropdown => {
             menuDropdown.hidden = true;
           });
@@ -2590,6 +2946,7 @@
           });
           dropdown.hidden = !willOpen;
           more.setAttribute('aria-expanded', String(willOpen));
+          if (willOpen) positionSidebarDropdown(more, dropdown);
         });
         dropdown.addEventListener('click', event => event.stopPropagation());
         dropdown.append(edit, remove);
@@ -2712,6 +3069,39 @@
     }
   }
 
+  // Position menus against the viewport, so the new scroll container cannot
+  // clip options near its edges (or inside the compact sidebar).
+  let sidebarDropdownScrollTop = 0;
+  function positionSidebarDropdown(trigger, dropdown) {
+    sidebarDropdownScrollTop = sidebarNavigationScroll?.scrollTop || 0;
+    const margin = 8;
+    const anchor = trigger.getBoundingClientRect();
+    dropdown.style.maxHeight = Math.max(0, window.innerHeight - margin * 2) + 'px';
+    const width = dropdown.offsetWidth;
+    const height = dropdown.offsetHeight;
+    const preferredLeft = layout.classList.contains('sidebar-collapsed')
+      ? anchor.right + 5 : anchor.right - width;
+    const left = Math.max(margin, Math.min(preferredLeft, window.innerWidth - width - margin));
+    const below = anchor.bottom + 5;
+    const top = below + height <= window.innerHeight - margin
+      ? below : Math.max(margin, anchor.top - height - 5);
+    dropdown.style.left = left + 'px';
+    dropdown.style.top = top + 'px';
+  }
+
+  function closeSidebarDropdowns() {
+    closeCustomMenuDropdown();
+    document.querySelectorAll('.custom-menu-item-dropdown').forEach(menu => { menu.hidden = true; });
+    document.querySelectorAll('.custom-menu-more-item-btn').forEach(button => button.setAttribute('aria-expanded', 'false'));
+  }
+  sidebarNavigationScroll?.addEventListener('scroll', () => {
+    if (sidebarNavigationScroll.scrollTop !== sidebarDropdownScrollTop) closeSidebarDropdowns();
+  });
+  document.querySelector('.sidebar-account')?.addEventListener('scroll', closeSidebarDropdowns);
+  toggle?.addEventListener('click', closeSidebarDropdowns);
+  resizeHandle?.addEventListener('pointerdown', closeSidebarDropdowns);
+  window.addEventListener('resize', closeSidebarDropdowns);
+
   function closeCustomMenuDropdown() {
     if (!customMenuDropdown || !customMenuMoreBtn) return;
     customMenuDropdown.hidden = true;
@@ -2722,8 +3112,10 @@
     event.stopPropagation();
     if (!customMenuDropdown) return;
     const willOpen = customMenuDropdown.hidden;
+    closeSidebarDropdowns();
     customMenuDropdown.hidden = !willOpen;
     customMenuMoreBtn.setAttribute('aria-expanded', String(willOpen));
+    if (willOpen) positionSidebarDropdown(customMenuMoreBtn, customMenuDropdown);
   });
 
   const manageButton=document.createElement('button');manageButton.type='button';manageButton.className='add-custom-menu';manageButton.textContent='⚙ Manage Workspace';customMenuDropdown.append(manageButton);
@@ -2966,7 +3358,7 @@
     setWorkspaceSectionVisibility();
     document.querySelector('.sidebar-footer-label').textContent = companyMode ? 'LUQTECH Company Centre' : 'LUQTECH Workspace';
     sidebar.setAttribute('aria-label', companyMode ? 'Company Management navigation' : 'Navigasi utama');
-    if (changed) sidebar.scrollTop = 0;
+    if (changed && sidebarNavigationScroll) sidebarNavigationScroll.scrollTop = 0;
   }
   function showCompanyOverview() {
     const links = [ ['companyinfo','Maklumat Syarikat','Profil dan maklumat syarikat.','▦'], ['orgchart','Carta Organisasi','Struktur organisasi syarikat.','⌘'], ['roles','Access Management','Roles and module permissions.','▣'] ];
@@ -3016,12 +3408,40 @@
     return url;
   }
 
+  // Track only routes created in this dashboard document. Do not guess the
+  // previous browser page or traverse outside the authenticated dashboard.
+  const workspaceHistoryRoutes=new Map();
+  const workspaceHistoryToken=Date.now().toString(36)+Math.random().toString(36).slice(2);
+  function workspaceHistoryIndex(){
+    const state=history.state;
+    return state?.luqtechHistoryToken===workspaceHistoryToken&&Number.isSafeInteger(state.luqtechHistoryIndex)
+      ?state.luqtechHistoryIndex:null;
+  }
+  function recordWorkspaceHistory(url,replace){
+    const index=workspaceHistoryIndex();
+    const next=index===null?0:replace?index:index+1;
+    if(!replace||index===null)for(const key of workspaceHistoryRoutes.keys())if(key>=next)workspaceHistoryRoutes.delete(key);
+    workspaceHistoryRoutes.set(next,url.href);
+    const state={...history.state,luqtechHistoryToken:workspaceHistoryToken,luqtechHistoryIndex:next};
+    if(replace||index===null)history.replaceState(state,'',url.href);
+    else history.pushState(state,'',url.href);
+  }
+  function workspaceHistoryDestination(direction){
+    const index=workspaceHistoryIndex();
+    if(index===null)return null;
+    const href=workspaceHistoryRoutes.get(index+direction);
+    if(!href)return null;
+    const url=new URL(href);
+    const id=Number(url.searchParams.get('folder'));
+    return url.searchParams.get('page')==='workspace'&&visibleFolder(id)?id:null;
+  }
+
   // Same-document routes keep the header, sidebar and session monitor alive.
   // Each route owns a fresh panel and lifetime; old asynchronous UI work is isolated.
   function goTo(url, replace = false) {
     if (url.href !== location.href) {
-      if (replace) history.replaceState(null, '', url.href);
-      else history.pushState(null, '', url.href);
+      if(workspaceHistoryIndex()===null)recordWorkspaceHistory(new URL(location.href),true);
+      recordWorkspaceHistory(url,replace);
     }
     renderRoute();
   }
@@ -3039,7 +3459,7 @@
         if (key !== 'page' && key !== 'folder') url.searchParams.append(key, value);
       }
     }
-    if (url.href !== location.href) history.replaceState(history.state, '', url.href);
+    if (url.href !== location.href || workspaceHistoryIndex()===null) recordWorkspaceHistory(url,true);
     if (isWorkspace) {
       setCentre(false);
       nav.querySelectorAll('.sidebar-link').forEach(button => {

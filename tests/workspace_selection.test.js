@@ -136,11 +136,14 @@ test('Opening a selected entry uses the existing folder, PDF, note and download 
   ctx.openWorkspaceRoute=id=>calls.push(['folder',id]);
   ctx.openWorkspaceNote=id=>calls.push(['note',id]);
   ctx.openWorkspacePdf=(id,name)=>calls.push(['pdf',id,name]);
+  ctx.openWorkspaceImage=(id,name)=>calls.push(['image',id,name]);
   ctx.window={open:(...args)=>calls.push(['download',...args])};
   ctx.openWorkspaceEntry(rows[0]);ctx.openWorkspaceEntry(rows[3]);
   ctx.openWorkspaceEntry({...rows[1],mime_type:'application/pdf'});
+  for(const mime_type of ['image/png','image/jpeg','image/webp'])ctx.openWorkspaceEntry({...rows[1],mime_type});
+  ctx.openWorkspaceEntry({...rows[1],mime_type:'image/svg+xml'});
   ctx.openWorkspaceEntry(rows[1]);
-  assert.deepEqual(calls,[['folder',1],['note',2],['pdf',1,'File'],['download','/api/workspace/download/1','_blank','noopener']]);
+  assert.deepEqual(calls,[['folder',1],['note',2],['pdf',1,'File'],...Array(3).fill(['image',1,'File']),...Array(2).fill(['download','/api/workspace/download/1','_blank','noopener'])]);
   assert.match(source,/event.key==='Escape'&&selection.visualEntries\(\).length/);
   assert.doesNotMatch(source,/querySelectorAll\('\[data-open-folder\]'\).forEach\(button/);
 });
@@ -156,4 +159,15 @@ test('Download-enabled selection includes visible read-only rows, but mixed sele
   readLocked=false;assert.equal(s.visualEntries().length,3);assert.equal(keys(s).length,3);
   allowed=false;assert.equal(s.visualEntries().length,3);assert.deepEqual(keys(s),[]);
   s.clear();assert.equal(s.visualEntries().length,0);
+});
+
+test('Image gallery uses displayed order, supports only raster files, and rejects invalid or duplicate IDs',()=>{
+  const button=(itemId,mimeType,itemName)=>({dataset:{itemId,mimeType,itemName}});
+  const nodes=[button('32','image/webp','Z.webp'),button('20','application/pdf','PDF.pdf'),
+    button('31','image/jpeg','B.jpg'),button('30','image/png','A.png'),button('32','image/png','duplicate'),
+    button('33','image/svg+xml','unsafe.svg'),button('0','image/png','bad'),button('no','image/png','bad')];
+  const gallery=ctx.workspaceImageGallery({querySelectorAll:selector=>{
+    assert.equal(selector,'#workspaceEntryList .workspace-entry-open[data-item-type="file"]');return nodes;
+  }});
+  assert.deepEqual(Array.from(gallery,e=>[e.id,e.name]),[[32,'Z.webp'],[31,'B.jpg'],[30,'A.png']]);
 });

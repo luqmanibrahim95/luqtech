@@ -6,7 +6,7 @@
   <title>Dashboard</title>
   <link rel="stylesheet" href="css/system.css">
   <link rel="stylesheet" href="css/dashboard_style.css">
-  <link rel="stylesheet" href="css/dashboard_v2.css?v=workspace-quick-download-layout-1">
+  <link rel="stylesheet" href="css/dashboard_v2.css?v=workspace-properties-menu-1">
   <link rel="stylesheet" href="css/planning.css?v=3">
   <link rel="stylesheet" href="css/profile.css?v=2">
   <link rel="stylesheet" href="css/company_members.css?v=1">
@@ -42,51 +42,66 @@
 
   <div class="main-container" id="appLayout">
     <aside class="left-panel" id="appSidebar" aria-label="Navigasi utama">
-      <div class="sidebar-user">
-        <div class="user-avatar" id="sidebarAvatar">U</div>
-        <div class="sidebar-user-copy">
-          <strong id="user-name">Nama Pengguna</strong>
-          <span id="user-role">Pengguna</span>
+      <div class="sidebar-account">
+        <div class="sidebar-user">
+          <div class="user-avatar" id="sidebarAvatar">U</div>
+          <div class="sidebar-user-copy">
+            <strong id="user-name">Nama Pengguna</strong>
+            <span id="user-role">Pengguna</span>
+          </div>
+          <button class="sidebar-toggle" id="sidebarToggle" type="button"
+                  aria-controls="appSidebar" aria-expanded="true"
+                  aria-label="Kecilkan sidebar" title="Kecilkan sidebar">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+              <path d="M9 4v16"></path>
+              <path class="sidebar-toggle-close" d="m16 9-3 3 3 3"></path>
+              <path class="sidebar-toggle-open" d="m13 9 3 3-3 3"></path>
+            </svg>
+          </button>
         </div>
+
+        <div class="sidebar-company" id="sidebarCompany">
+          <span class="sidebar-meta-label">SYARIKAT</span>
+          <strong id="user-company">Belum menyertai syarikat</strong>
+          <span id="user-department">Jabatan: -</span>
+        </div>
+
+        <div id="subscriptionAccessNotice" class="access-notice" role="status" hidden></div>
       </div>
 
-      <div class="sidebar-company" id="sidebarCompany">
-        <span class="sidebar-meta-label">SYARIKAT</span>
-        <strong id="user-company">Belum menyertai syarikat</strong>
-        <span id="user-department">Jabatan: -</span>
-      </div>
-
-      <div id="subscriptionAccessNotice" class="access-notice" role="status" hidden></div>
-      <section class="workspace-sidebar-section" aria-label="Workspace">
-        <div class="custom-menu-heading-row">
-          <div class="nav-group-label custom-menu-heading" id="customMenuHeading"><span>WORKSPACE</span></div>
-          <div class="custom-menu-more-wrap">
-            <button class="custom-menu-more-btn" id="customMenuMoreBtn" type="button" aria-label="Pilihan Workspace" aria-haspopup="true" aria-expanded="false" title="Pilihan Workspace">⋯</button>
-            <div class="custom-menu-dropdown" id="customMenuDropdown" hidden>
-              <button class="add-custom-menu" id="addCustomMenuBtn" type="button">＋ <span class="nav-label">Add Custom Menu</span></button>
+      <div class="sidebar-navigation-scroll" id="sidebarNavigationScroll" role="region" aria-label="Workspace and company navigation" tabindex="0">
+        <section class="workspace-sidebar-section" aria-label="Workspace">
+          <div class="custom-menu-heading-row">
+            <div class="nav-group-label custom-menu-heading" id="customMenuHeading"><span>WORKSPACE</span></div>
+            <div class="custom-menu-more-wrap">
+              <button class="custom-menu-more-btn" id="customMenuMoreBtn" type="button" aria-label="Pilihan Workspace" aria-haspopup="true" aria-expanded="false" title="Pilihan Workspace">⋯</button>
+              <div class="custom-menu-dropdown" id="customMenuDropdown" hidden>
+                <button class="add-custom-menu" id="addCustomMenuBtn" type="button">＋ <span class="nav-label">Add Custom Menu</span></button>
+              </div>
             </div>
           </div>
-        </div>
-        <div id="customNavItems"></div>
-      </section>
+          <div id="customNavItems"></div>
+        </section>
 
-      <nav class="sidebar-nav" id="sidebarNav">
-        <div id="workspaceSystemNav">
-        <div class="nav-group-label" id="workGroupLabel">WORK</div>
-        <button class="sidebar-link" type="button" data-action="procedure" title="Prosedur"><span class="nav-icon">▤</span><span class="nav-label">Prosedur</span></button>
-        <button class="sidebar-link" type="button" data-action="forms" title="Forms"><span class="nav-icon">▣</span><span class="nav-label">Forms</span></button>
-        <button class="sidebar-link" type="button" data-action="planning" title="Perancangan"><span class="nav-icon">▦</span><span class="nav-label">Perancangan</span></button>
-        <div class="nav-group-label">SETTINGS</div>
-        <div id="companyEntryItems"></div>
-        <button class="sidebar-link" type="button" data-action="profile" title="My Account"><span class="nav-icon">♙</span><span class="nav-label">My Account</span></button>
-        </div>
-        <div id="companyCentreNav" hidden>
-          <button class="sidebar-link centre-back" type="button" data-action="backworkspace" title="Back to Workspace"><span class="nav-icon">←</span><span class="nav-label">Back to Workspace</span></button>
-          <div class="nav-group-label">GENERAL</div>
-          <div id="companyNavItems"></div>
-          <div id="adminNavItems"></div>
-        </div>
-      </nav>
+        <nav class="sidebar-nav" id="sidebarNav">
+          <div id="workspaceSystemNav">
+          <div class="nav-group-label" id="workGroupLabel">WORK</div>
+          <button class="sidebar-link" type="button" data-action="procedure" title="Prosedur"><span class="nav-icon">▤</span><span class="nav-label">Prosedur</span></button>
+          <button class="sidebar-link" type="button" data-action="forms" title="Forms"><span class="nav-icon">▣</span><span class="nav-label">Forms</span></button>
+          <button class="sidebar-link" type="button" data-action="planning" title="Perancangan"><span class="nav-icon">▦</span><span class="nav-label">Perancangan</span></button>
+          <div class="nav-group-label">SETTINGS</div>
+          <div id="companyEntryItems"></div>
+          <button class="sidebar-link" type="button" data-action="profile" title="My Account"><span class="nav-icon">♙</span><span class="nav-label">My Account</span></button>
+          </div>
+          <div id="companyCentreNav" hidden>
+            <button class="sidebar-link centre-back" type="button" data-action="backworkspace" title="Back to Workspace"><span class="nav-icon">←</span><span class="nav-label">Back to Workspace</span></button>
+            <div class="nav-group-label">GENERAL</div>
+            <div id="companyNavItems"></div>
+            <div id="adminNavItems"></div>
+          </div>
+        </nav>
+      </div>
 
       <div class="sidebar-footer">
         <span class="sidebar-footer-dot"></span>
@@ -94,43 +109,42 @@
       </div>
     </aside>
 
-    <button class="sidebar-toggle" id="sidebarToggle" type="button"
-            aria-label="Kecilkan sidebar" title="Kecilkan sidebar">‹</button>
-
     <main class="center-panel" id="mainContent">
       <!-- Kandungan dinamik modul dipaparkan di sini -->
     </main>
   </div>
 
-  <aside class="workspace-upload-panel" id="workspaceUploadPanel" aria-label="Workspace upload progress" hidden>
-    <div class="workspace-upload-panel-head">
-      <strong id="workspaceUploadTitle">Uploading files &amp; folders</strong>
-      <button type="button" id="workspaceUploadDismiss" aria-label="Dismiss upload summary" hidden>×</button>
-    </div>
-    <progress id="workspaceUploadProgress" aria-label="Confirmed upload items" hidden></progress>
-    <div id="workspaceUploadCount" class="workspace-upload-count" hidden></div>
-    <div class="workspace-upload-status" id="workspaceUploadStatus" role="status" aria-live="polite"></div>
-  </aside>
+  <div class="workspace-transfer-stack">
+    <aside class="workspace-upload-panel" id="workspaceUploadPanel" aria-label="Workspace upload progress" hidden>
+      <div class="workspace-upload-panel-head">
+        <strong id="workspaceUploadTitle">Uploading files &amp; folders</strong>
+        <button type="button" id="workspaceUploadDismiss" aria-label="Dismiss upload summary" hidden>×</button>
+      </div>
+      <progress id="workspaceUploadProgress" aria-label="Confirmed upload items" hidden></progress>
+      <div id="workspaceUploadCount" class="workspace-upload-count" hidden></div>
+      <div class="workspace-upload-status" id="workspaceUploadStatus" role="status" aria-live="polite"></div>
+    </aside>
 
-  <aside class="workspace-upload-panel" id="workspaceDeletePanel" aria-label="Workspace deletion progress" hidden>
-    <div class="workspace-upload-panel-head">
-      <strong id="workspaceDeleteTitle">Deleting selected items</strong>
-      <button type="button" id="workspaceDeleteDismiss" aria-label="Dismiss deletion summary" hidden>×</button>
-    </div>
-    <progress aria-label="Confirmed deleted entries"></progress>
-    <div id="workspaceDeleteCount" class="workspace-upload-count"></div>
-    <div class="workspace-upload-status" id="workspaceDeleteStatus" role="status" aria-live="polite"></div>
-  </aside>
+    <aside class="workspace-upload-panel" id="workspaceDeletePanel" aria-label="Workspace deletion progress" hidden>
+      <div class="workspace-upload-panel-head">
+        <strong id="workspaceDeleteTitle">Deleting selected items</strong>
+        <button type="button" id="workspaceDeleteDismiss" aria-label="Dismiss deletion summary" hidden>×</button>
+      </div>
+      <progress aria-label="Confirmed deleted entries"></progress>
+      <div id="workspaceDeleteCount" class="workspace-upload-count"></div>
+      <div class="workspace-upload-status" id="workspaceDeleteStatus" role="status" aria-live="polite"></div>
+    </aside>
 
-  <aside class="workspace-upload-panel workspace-download-panel" id="workspaceDownloadPanel" aria-label="Workspace download progress" hidden>
-    <div class="workspace-upload-panel-head">
-      <strong id="workspaceDownloadTitle">Preparing ZIP download</strong>
-      <button type="button" id="workspaceDownloadCancel" aria-label="Cancel download">Cancel</button>
-      <button type="button" id="workspaceDownloadDismiss" aria-label="Dismiss download summary" hidden>×</button>
-    </div>
-    <progress aria-label="ZIP transfer progress"></progress>
-    <div class="workspace-upload-status" id="workspaceDownloadStatus" role="status" aria-live="polite"></div>
-  </aside>
+    <aside class="workspace-upload-panel workspace-download-panel" id="workspaceDownloadPanel" aria-label="Workspace download progress" hidden>
+      <div class="workspace-upload-panel-head">
+        <strong id="workspaceDownloadTitle">Preparing ZIP download</strong>
+        <button type="button" id="workspaceDownloadCancel" aria-label="Cancel download">Cancel</button>
+        <button type="button" id="workspaceDownloadDismiss" aria-label="Dismiss download summary" hidden>×</button>
+      </div>
+      <progress aria-label="ZIP transfer progress"></progress>
+      <div class="workspace-upload-status" id="workspaceDownloadStatus" role="status" aria-live="polite"></div>
+    </aside>
+  </div>
 
   <div class="custom-menu-backdrop" id="customMenuBackdrop" hidden>
     <section class="custom-menu-modal" role="dialog" aria-modal="true" aria-labelledby="customMenuTitle">
@@ -201,7 +215,7 @@
   <!-- ✅ Script Section Dipindah ke Bawah -->
   <script src="js/session_monitor.js?v=1"></script>
   <script src="js/workspace_folder_picker.js?v=1"></script>
-  <script src="js/dashboard.js?v=workspace-quick-download-layout-1"></script>
+  <script src="js/dashboard.js?v=workspace-properties-menu-1"></script>
   <script src="js/access_management.js?v=2"></script>
   <script src="js/stripe_billing.js?v=billing-mode-42b"></script>
   <script src="js/search_company.js"></script>

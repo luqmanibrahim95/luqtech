@@ -235,7 +235,7 @@ router.get('/note/:itemId', async (req, res) => {
   } catch (err) { return safeError(res, err, 'Gagal membuka nota.'); }
 });
 
-// GET /api/workspace/preview/:itemId — authenticated inline PDF preview
+// GET /api/workspace/preview/:itemId — authenticated inline PDF and raster image preview
 router.get('/preview/:itemId', async (req, res) => {
   try {
     const user = await getUser(req);
@@ -248,11 +248,15 @@ router.get('/preview/:itemId', async (req, res) => {
        WHERE wi.id = ? AND wi.item_type = 'file' AND sm.is_active = 1`, [itemId]
     );
     if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).send('Fail tidak dijumpai.');
-    if (rows[0].mime_type !== 'application/pdf') return res.status(415).send('Preview tersedia untuk fail PDF sahaja.');
+    const mime = rows[0].mime_type;
+    // Never inline active content (HTML, SVG, etc.) or trust the filename.
+    if (!['application/pdf','image/png','image/jpeg','image/webp'].includes(mime)) {
+      return res.status(415).send('Preview tersedia untuk PDF, PNG, JPEG dan WebP sahaja.');
+    }
     const filePath = path.join(STORAGE_DIR, path.basename(rows[0].storage_path || ''));
     if (!fs.existsSync(filePath)) return res.status(404).send('Fail fizikal tidak dijumpai.');
     res.set({
-      'Content-Type': 'application/pdf',
+      'Content-Type': mime,
       'Content-Disposition': 'inline',
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, no-store'
@@ -260,7 +264,7 @@ router.get('/preview/:itemId', async (req, res) => {
     res.sendFile(filePath);
   } catch (err) {
     console.error('Workspace preview error:', err);
-    res.status(500).send('Gagal memaparkan PDF.');
+    res.status(500).send('Gagal memaparkan fail.');
   }
 });
 

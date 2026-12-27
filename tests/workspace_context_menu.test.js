@@ -25,6 +25,7 @@ function fixture({manage=true, mode='full', x=980, y=680}={}) {
       this.markup=markup;
       this.root=this.appendChild(new Element('root'));
       this.refresh=this.root.appendChild(new Element('refresh'));
+      if(markup.includes('data-context-action="paste"'))this.paste=this.root.appendChild(new Element('paste'));
       if(markup.includes('data-context-action="new"')){
         this.newButton=this.root.appendChild(new Element('new'));
         this.sub=this.appendChild(new Element('sub'));this.sub.hidden=true;
@@ -36,6 +37,7 @@ function fixture({manage=true, mode='full', x=980, y=680}={}) {
       if(sel==='.workspace-context-submenu')return this.sub;
       if(sel==='[data-context-action="new"]')return this.newButton;
       if(sel==='[data-context-action="refresh"]')return this.refresh;
+      if(sel==='[data-context-action="paste"]')return this.paste;
       if(sel==='button')return this.children[0];
       return this.buttons?.[sel];
     }
@@ -45,14 +47,15 @@ function fixture({manage=true, mode='full', x=980, y=680}={}) {
   const doc=new Element(),win=new Element();win.innerWidth=1000;win.innerHeight=700;win.getSelection=()=>({toString:()=>''});
   doc.createElement=()=>new Element();
   const loads=[], quickCreates=[];
-  const context={document:doc,window:win,Element,activeWorkspaceFolderId:9,accessState:{mode},setupMode:()=>context.accessState.mode==='setup',loadWorkspaceFolder:id=>loads.push(id)};
+  const timers=new Map();let nextTimer=0;
+  const context={setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id),document:doc,window:win,Element,activeWorkspaceFolderId:9,accessState:{mode},setupMode:()=>context.accessState.mode==='setup',loadWorkspaceFolder:id=>loads.push(id)};
   vm.createContext(context);vm.runInContext(block,context);
   function open(target=page){
     const e={target,clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true}};
-    context.showWorkspaceContextMenu(e,page,9,manage,()=>quickCreates.push(9));return e;
+    context.showWorkspaceContextMenu(e,page,9,manage,()=>quickCreates.push(9),()=>{});return e;
   }
   const menu=()=>page.children[0];
-  return {page,doc,win,context,loads,quickCreates,open,menu,Element};
+  return {page,doc,win,context,loads,quickCreates,open,menu,Element,tick(){const pending=[...timers.values()];timers.clear();pending.forEach(fn=>fn());}};
 }
 test('Folder opens the inline editor; Note and Upload use the original toolbar; Refresh reloads active folder',()=>{
   const f=fixture();
@@ -175,4 +178,18 @@ test('The shared editor uses the folder name in its heading and preserves other 
     if(hidden)assert.equal(subtitle.textContent,'');
   }
   assert.doesNotMatch(source,/showWorkspaceFolderProperties|workspace-folder-properties/);
+});
+
+test('New flyout allows pointer transit, closes on sibling hover/focus and closes after leaving both panels',()=>{
+  const f=fixture();f.open();const m=f.menu();
+  m.newButton.handlers.mouseenter();assert.equal(m.sub.hidden,false);
+  m.newButton.handlers.mouseleave();m.sub.handlers.mouseenter();f.tick();
+  assert.equal(m.sub.hidden,false,'Moving into flyout cancels delayed close');
+  m.paste.handlers.mouseenter();assert.equal(m.sub.hidden,true);assert.equal(m.newButton['aria-expanded'],'false');
+  m.newButton.handlers.mouseenter();m.refresh.handlers.mouseenter();assert.equal(m.sub.hidden,true);
+  m.newButton.handlers.mouseenter();m.sub.handlers.mouseenter();m.sub.handlers.mouseleave();m.handlers.mouseleave();
+  assert.equal(m.sub.hidden,false);f.tick();assert.equal(m.sub.hidden,true);
+  m.newButton.handlers.mouseenter();m.newButton.handlers.mouseleave();m.newButton.handlers.mouseenter();f.tick();
+  assert.equal(m.sub.hidden,false,'Returning to New cancels delayed close');
+  m.paste.handlers.focus();assert.equal(m.sub.hidden,true);
 });

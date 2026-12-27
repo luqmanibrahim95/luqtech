@@ -80,5 +80,6 @@ test('Workspace-only fluid width, responsive padding, fixed action slot, hover/k
   assert.match(css,/\.workspace-quick-download\{[^}]*opacity:0;pointer-events:none/);
   assert.match(css,/\.workspace-entry-row:hover \.workspace-quick-download,\.workspace-quick-download:focus-visible\{opacity:1;pointer-events:auto\}/);
   assert.match(css,/@media\(hover:none\),\(pointer:coarse\)\{[\s\S]*?\.workspace-quick-download\{[^}]*opacity:1;pointer-events:auto/);
-  assert.equal((html.match(/workspace-quick-download-layout-1/g)||[]).length,2);
+  assert.match(html,/css\/dashboard_v2\.css\?v=workspace-properties-menu-1/);
+  assert.match(html,/js\/dashboard\.js\?v=workspace-properties-menu-1/);
 });
