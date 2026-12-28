@@ -3,12 +3,12 @@ const express=require('express');
 const path=require('path');
 
 // Asset allowlist is independent of payment/subscription policy.
-function mountProtectedAssets(app,{root,access,docs}){
+function mountProtectedAssets(app,{root,docs}){
+  app.use(['/uploads/procedures','/js/forms.js','/js/procedure.js','/css/forms.css'],retired);
   const staticOptions={index:false,redirect:false};
   const privateOptions={...staticOptions,cacheControl:false,
     setHeaders(res){res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');}};
   for(const [url,gate,dir] of [
-    ['/uploads/procedures',[access.readDocument,docs.pdf],'procedures'],
     ['/uploads/profiles',[docs.profile],'profiles']
   ]){
     app.use(url,...gate,
@@ -45,8 +45,11 @@ function mountProtectedAssets(app,{root,access,docs}){
   };
   app.get(['/','/index.html'],loginPage);
 }
-function mountDocumentGuards(app,docs){
-  app.use('/api/procedures',docs.procedure);
-  app.use('/api/forms',docs.forms);
+function retired(_req,res){
+  res.set('Cache-Control','private, no-store');
+  return res.status(404).json({success:false,message:'This module has been retired.'});
 }
-module.exports={mountProtectedAssets,mountDocumentGuards};
+function mountRetiredModuleGuards(app){
+  app.use(['/api/forms','/api/procedures'],retired);
+}
+module.exports={mountProtectedAssets,mountRetiredModuleGuards};

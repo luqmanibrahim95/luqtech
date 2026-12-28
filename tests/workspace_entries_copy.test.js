@@ -23,8 +23,15 @@ async function fixture(t,opts={}){
   if(opts.restricted)rows[2]={...rows[2],permission_mode:'custom',manage_targets:'[1]'};
   if(opts.foreignChild)rows.push(folder(41,11,'Foreign',{company_id:6}));
   let items=[file(11,10,'Report.pdf','original.pdf'),note(12,10,'Note'),file(13,12,'Nested.pdf','nested.pdf')];
+  let diagrams=new Map();
+  if(opts.charts){
+    rows.push(folder(51,10,'Inspection',{menu_type:'module',target_url:'/flowchart.html',menu_icon:'flowchart',permission_mode:'inherit'}));
+    rows.push(folder(52,12,'Nested diagram',{menu_type:'module',target_url:'/flowchart.html',menu_icon:'flowchart',permission_mode:'inherit'}));
+    diagrams.set(51,{diagram_json:Buffer.from(JSON.stringify({version:1,nodes:[],edges:[]})),revision:7});
+    diagrams.set(52,{diagram_json:{version:1,nodes:[],edges:[]},revision:3});
+  }
   let snapshot,next=100,commits=0,rollbacks=0;
-  const db={async getConnection(){return this;},async beginTransaction(){snapshot=structuredClone({rows,items});},async commit(){if(opts.commitFail)throw Error('uncertain');commits++;},async rollback(){rollbacks++;rows=snapshot.rows;items=snapshot.items;},release(){},
+  const db={async getConnection(){return this;},async beginTransaction(){snapshot=structuredClone({rows,items,diagrams});},async commit(){if(opts.commitFail)throw Error('uncertain');commits++;},async rollback(){rollbacks++;rows=snapshot.rows;items=snapshot.items;diagrams=snapshot.diagrams;},release(){},
     async query(sql,a){
       if(sql.includes('FROM companies'))return [[{id:5}]];
       if(sql.includes("FROM users WHERE company_id"))return [[admin]];
@@ -41,6 +48,8 @@ async function fixture(t,opts={}){
         const fields=['company_id','user_id','parent_id','menu_scope','menu_name','menu_icon','menu_type','target_url','sort_order','access_visibility','access_targets','manage_mode','manage_targets','permission_mode'];
         const row={id:next++,is_active:1};fields.forEach((k,i)=>row[k]=a[i]);rows.push(row);return [{insertId:row.id}];
       }
+      if(sql.startsWith('SELECT diagram_json FROM workspace_flowcharts'))return [[diagrams.get(a[0])].filter(Boolean)];
+      if(sql.startsWith('INSERT INTO workspace_flowcharts')){diagrams.set(a[0],{diagram_json:JSON.parse(a[1]),revision:0});return [{affectedRows:1}];}
       if(sql.startsWith('INSERT INTO workspace_items')){
         if(opts.insertFail)throw Error('insert failed');
         const isNote=sql.includes("'note'"),fields=isNote?['menu_id','company_id','user_id','item_name','note_content']:['menu_id','company_id','user_id','item_name','file_name','mime_type','file_size','storage_path'];
@@ -49,7 +58,7 @@ async function fixture(t,opts={}){
       if(sql.startsWith('INSERT INTO luqtech_role_audit'))return [{}];
       throw Error('Unexpected SQL '+sql);
     }};
-  return {storage,db,rows:()=>rows,items:()=>items,commits:()=>commits,rollbacks:()=>rollbacks};
+  return {storage,db,rows:()=>rows,items:()=>items,diagrams:()=>diagrams,commits:()=>commits,rollbacks:()=>rollbacks};
 }
 test('Copy naming preserves extension and avoids stacked Copy suffixes, including case-insensitive collisions',()=>{
   const used=new Set(['clou','clou (copy)','clou (copy 2)']);
@@ -141,4 +150,17 @@ test('Existing subscription middleware blocks copy writes in read-only/setup mod
     await guard({path:'/workspace/20/copy-entries',method:'POST',user:staff},{status(code){responseCode=code;return this;},json(){}},()=>{next=true;});
     assert.equal(next,allowed);assert.equal(responseCode,allowed?null:402);
   }
+});
+
+test('Flowchart copy creates independent menu and diagram, preserves inherited policy and refuses incompatible destination',async t=>{
+ const f=await fixture(t,{charts:true});
+ const selected={source_folder_id:10,entries:[req(51,'flowchart','Inspection'),req(11,'folder','CLOU')]};
+ const result=await copyEntries(f.db,staff,10,selected,f.storage);
+ assert.equal(result.flowcharts,2);assert.equal(result.folders,2);
+ const created=f.rows().find(r=>r.menu_name==='Inspection (Copy)');
+ assert.equal(created.target_url,'/flowchart.html');assert.equal(created.permission_mode,'inherit');
+ assert.notEqual(created.id,51);assert.deepEqual(f.diagrams().get(created.id),{diagram_json:{version:1,nodes:[],edges:[]},revision:0});
+ assert.equal(f.diagrams().get(51).revision,7);
+ await assert.rejects(copyEntries(f.db,staff,30,selected,f.storage),{status:403});
+ await assert.rejects(copyEntries(f.db,staff,10,{source_folder_id:10,entries:[req(51,'folder','Inspection')]},f.storage),{status:409});
 });

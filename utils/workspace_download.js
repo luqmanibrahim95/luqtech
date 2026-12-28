@@ -7,6 +7,7 @@ const fsp=require('node:fs/promises');
 const {Readable}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const access=require('../routes/workspace_access');
+const {isFlowchart,readStoredDiagram}=require('./flowchart');
 const {MAX_FOLDERS,MAX_ITEMS,MAX_BYTES}=require('./workspace_folder_copy');
 const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
@@ -15,8 +16,8 @@ const itemColumns="id,menu_id,company_id,user_id,item_type,item_name,storage_pat
 function validateSelection(origin,body){
   const entries=body?.entries;
   if(!validId(origin)||!Array.isArray(entries)||!entries.length||entries.length>MAX_ITEMS||
-     entries.some(e=>!e||!validId(e.id)||!['folder','file','note'].includes(e.type)||typeof e.expected_name!=='string'||!e.expected_name.length||e.expected_name.length>180)||
-     new Set(entries.map(e=>(e.type==='folder'?'folder':'item')+':'+e.id)).size!==entries.length)
+     entries.some(e=>!e||!validId(e.id)||!['folder','file','note','flowchart'].includes(e.type)||typeof e.expected_name!=='string'||!e.expected_name.length||e.expected_name.length>180)||
+     new Set(entries.map(e=>(['folder','flowchart'].includes(e.type)?'menu':'item')+':'+e.id)).size!==entries.length)
     fail(400,'Invalid download selection. Refresh and try again.');
   return entries;
 }
@@ -63,7 +64,8 @@ async function planDownload(db,user,origin,body,storage,signal){
   if(!allowed(source))fail(404,'Folder not found or access denied.');
   const children=new Map();
   for(const m of rows){const k=String(m.parent_id);if(!children.has(k))children.set(k,[]);children.get(k).push(m);}
-  const paths=[],folders=new Map(),usedByParent=new Map(),seenItems=new Set(),itemSnapshots=[];
+  const paths=[],folders=new Map(),usedByParent=new Map(),seenItems=new Set(),itemSnapshots=[],chartEntries=[],chartSnapshots=[];
+  const chartAllowed=m=>isFlowchart(m)&&access.treeVisible(ctx,m,map);
   let bytes=0,itemCount=0;
   const names=parent=>{if(!usedByParent.has(parent))usedByParent.set(parent,new Set());return usedByParent.get(parent);};
   const add=(name,data)=>{if(Buffer.byteLength(name)>4096)fail(413,'Archive path is too long. Download a smaller subtree.');paths.push({name:Buffer.from(name,'utf8'),...data,dos:dosStamp(data.modified)});};
@@ -75,7 +77,7 @@ async function planDownload(db,user,origin,body,storage,signal){
     folders.set(String(m.id),{folder:m,prefix});add(prefix,{directory:true,size:0,modified:m.updated_at||m.created_at});
     // Restrict to the same visible tree the user can browse. Never expose names
     // or contents of hidden, inactive or cross-owner descendants.
-    for(const child of children.get(String(m.id))||[])if(allowed(child))visit(child,prefix);
+    for(const child of children.get(String(m.id))||[]){if(allowed(child))visit(child,prefix);else if(chartAllowed(child))chartEntries.push({menu:child,prefix});}
   }
   for(const e of entries.filter(e=>e.type==='folder')){
     const m=map.get(String(e.id));
@@ -112,7 +114,13 @@ async function planDownload(db,user,origin,body,storage,signal){
     bytes+=data.size;if(bytes>MAX_BYTES)fail(413,'Download exceeds the 250 MiB limit. Select fewer items.');
     add(name,data);
   }
-  const loose=entries.filter(e=>e.type!=='folder');
+  for(const e of entries.filter(e=>e.type==='flowchart')){
+    const m=map.get(String(e.id));
+    if(!chartAllowed(m)||!same(m.parent_id,origin))fail(404,'Selected flowchart not found or access denied.');
+    if(m.menu_name!==e.expected_name)fail(409,'Selection changed. Refresh and try again.');
+    chartEntries.push({menu:m,prefix:''});
+  }
+  const loose=entries.filter(e=>['file','note'].includes(e.type));
   if(loose.length){
     const [items]=await db.query('SELECT '+itemColumns+' FROM workspace_items WHERE menu_id=? AND id IN (?) ORDER BY id',[origin,loose.map(e=>e.id)]);
     const byId=new Map(items.map(i=>[String(i.id),i]));
@@ -132,9 +140,19 @@ async function planDownload(db,user,origin,body,storage,signal){
       await addItem(item,target.folder,target.prefix);
     }
   }
+  for(const {menu,prefix} of chartEntries){
+    check();
+    if(++itemCount>MAX_ITEMS)fail(413,'Download exceeds the 1,000-item limit.');
+    const [[row]]=await db.query('SELECT diagram_json,revision,updated_at FROM workspace_flowcharts WHERE menu_id=?',[menu.id]);
+    if(!row)fail(409,'Flowchart data missing. Download cancelled.');
+    const buffer=Buffer.from(JSON.stringify(readStoredDiagram(row.diagram_json)),'utf8');
+    bytes+=buffer.length;if(bytes>MAX_BYTES)fail(413,'Download exceeds the 250 MiB limit.');
+    chartSnapshots.push({id:menu.id,parent_id:menu.parent_id,menu_name:menu.menu_name,revision:Number(row.revision)});
+    add(prefix+uniqueName(menu.menu_name+'.flowchart.json',names(prefix),true),{buffer,size:buffer.length,modified:row.updated_at});
+  }
   check();return {entries:paths,filename:archiveName(entries),length:zipLength(paths),
     folders:[source,...[...folders.values()].map(f=>f.folder)].map(m=>({id:m.id,parent_id:m.parent_id,menu_name:m.menu_name,menu_scope:m.menu_scope,company_id:m.company_id,user_id:m.user_id})),
-    items:itemSnapshots};
+    items:itemSnapshots,charts:chartSnapshots};
 }
 const equalNullable=(a,b)=>a==null?b==null:same(a,b);
 async function verifyPlanAccess(db,user,plan,signal){
@@ -146,6 +164,14 @@ async function verifyPlanAccess(db,user,plan,signal){
     if(!latest||latest.menu_type!=='folder'||!access.treeVisible(ctx,latest,map)||
        ['parent_id','menu_name','menu_scope','company_id','user_id'].some(k=>!equalNullable(latest[k],previous[k])))
       fail(409,'Workspace access or contents changed. Refresh and try again.');
+  }
+  for(const previous of plan.charts||[]){
+    signal?.throwIfAborted();
+    const latest=map.get(String(previous.id));
+    if(!isFlowchart(latest)||!access.treeVisible(ctx,latest,map)||!equalNullable(latest.parent_id,previous.parent_id)||latest.menu_name!==previous.menu_name)
+      fail(409,'Flowchart access or location changed. Refresh and try again.');
+    const [[row]]=await db.query('SELECT revision FROM workspace_flowcharts WHERE menu_id=?',[previous.id]);
+    if(!row||Number(row.revision)!==previous.revision)fail(409,'Flowchart changed. Refresh and try again.');
   }
   if(plan.items.length){
     const [items]=await db.query('SELECT id,menu_id,company_id,user_id,item_type,item_name,storage_path,updated_at FROM workspace_items WHERE id IN (?)',[plan.items.map(i=>i.id)]);

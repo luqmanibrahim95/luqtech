@@ -2,7 +2,7 @@
 const access=require('./workspace_access');
 const roles=require('../utils/company_roles');
 const {lockCompany}=require('../utils/billing_admins');
-const {permission,validateDiagram}=require('../utils/flowchart');
+const {permission,validateDiagram,readStoredDiagram}=require('../utils/flowchart');
 const fail=(status,message)=>{throw roles.error(status,message);};
 function createFlowchartRouter(pool){
   const router=require('express').Router();
@@ -40,14 +40,14 @@ function createFlowchartRouter(pool){
         if(result.affectedRows!==1)fail(409,'Flowchart changed. Reload.');
         await c.commit();return res.json({success:true,revision:revision+1});
       }
-      const stored=typeof row.diagram_json==='string'?JSON.parse(row.diagram_json):row.diagram_json;
+      const stored=readStoredDiagram(row.diagram_json);
       // Resolve the current containing folder from the same authorized ownership
       // tree. Do not trust a URL/referrer or expose an inaccessible destination.
       const parent=map.get(String(menu.parent_id));
       const parentId=Number(parent?.id);
       const parent_folder_id=parent?.menu_type==='folder'&&Number.isSafeInteger(parentId)&&parentId>0&&access.treeVisible(ctx,parent,map)?parentId:null;
       await c.commit();
-      return res.json({success:true,name:menu.menu_name,parent_folder_id,diagram:validateDiagram(stored),revision:Number(row.revision),can_edit:level==='manage'&&!['read_only','setup'].includes(req.subscriptionAccess?.mode)});
+      return res.json({success:true,name:menu.menu_name,parent_folder_id,diagram:stored,revision:Number(row.revision),can_edit:level==='manage'&&!['read_only','setup'].includes(req.subscriptionAccess?.mode)});
     }catch(e){
       if(c)await c.rollback().catch(()=>{});
       if(!e.status)console.error('Flowchart route:',e.code||e.name);

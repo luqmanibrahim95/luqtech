@@ -1,6 +1,8 @@
 'use strict';
+const {isRetiredFormMenu}=require('./retired_workspace');
 const access = require('../routes/workspace_access');
 const roles = require('./company_roles');
+const {isFlowchart}=require('./flowchart');
 const MAX_FOLDERS=250, MAX_ITEMS=1000, MAX_BYTES=250*1024*1024;
 function fail(message,status=409){throw roles.error(status,message);}
 function policy(menu,map){
@@ -50,16 +52,16 @@ async function sourceFileStat(storage,item){
     return stat;
   }catch(e){if(e.code==='ENOENT')fail('Source file is missing from storage. Nothing was copied.');throw e;}
 }
-function planCopy(actor,rows,sourceId,destinationId){
+function planCopy(actor,rows,sourceId,destinationId,includeFlowcharts=false){
   const map=new Map(rows.map(m=>[String(m.id),m]));
   const source=map.get(String(sourceId)),destination=map.get(String(destinationId));
-  const allowed=m=>m?.menu_type==='folder'&&Number(m.is_active)===1&&access.treeContentManage(actor,m,map);
-  if(!allowed(source)||!allowed(destination)||source.menu_scope!==destination.menu_scope||
+  const allowed=m=>(m?.menu_type==='folder'||includeFlowcharts&&isFlowchart(m))&&Number(m.is_active)===1&&access.treeContentManage(actor,m,map);
+  if(!allowed(source)||destination?.menu_type!=='folder'||!allowed(destination)||source.menu_scope!==destination.menu_scope||
      (source.menu_scope==='company'?!roles.same(source.company_id,destination.company_id):!roles.same(source.user_id,destination.user_id)))
     fail('Manage permission required for both folders in the same workspace.',403);
   if(source.parent_id==null)fail('Copy is available for subfolders only.');
   const parent=map.get(String(source.parent_id));if(!parent)fail('Invalid source parent.');
-  chain(source,map);
+  if(!isFlowchart(source))chain(source,map);
   assertCompatibleParents(parent,destination,map);
   const children=new Map();
   for(const m of rows){const k=String(m.parent_id);if(!children.has(k))children.set(k,[]);children.get(k).push(m);}
@@ -68,10 +70,13 @@ function planCopy(actor,rows,sourceId,destinationId){
     const m=queue[i],id=String(m.id);
     if(seen.has(id)||id===String(destinationId))fail('Cannot copy a folder into itself or its descendants.');
     seen.add(id);
+    if(isRetiredFormMenu(m))fail('Run the legacy module cleanup migration before copying this folder.',409);
     if(!allowed(m))fail('The source contains an inaccessible, inactive or non-folder menu. Nothing was copied.',403);
     if(source.menu_scope==='company'&&!roles.admin(actor)&&m.permission_mode!=='inherit')
       fail('Only administrators can copy folders with custom permission settings.',403);
-    queue.push(...(children.get(id)||[]));
+    const descendants=children.get(id)||[];
+    if(isFlowchart(m)&&descendants.length)fail('Flowchart contains invalid child entries.');
+    queue.push(...descendants);
     if(queue.length>MAX_FOLDERS)fail('Folder copy exceeds the 250-folder limit.',413);
   }
   const siblingNames=new Set((children.get(String(destinationId))||[]).map(m=>String(m.menu_name).normalize('NFC').toLocaleLowerCase()));

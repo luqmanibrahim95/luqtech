@@ -56,17 +56,25 @@ function layoutCanvas(){
  svg.setAttribute('viewBox',`0 0 ${width} ${height}`);svg.setAttribute('width',width*zoom);svg.setAttribute('height',height*zoom);surface.style.backgroundSize=(20*zoom)+'px '+(20*zoom)+'px';
  $('fc-zoom').textContent=Math.round(zoom*100)+'%';
 }
-function render(){layoutCanvas();paint(svg,true);buttons();}
+function render(){layoutCanvas();paint(svg,true);buttons();refreshFitNote();}
 function selection(){return selected&&(selected.kind==='node'?diagram.nodes:diagram.edges).find(v=>v.id===selected.id);}
 function buttons(){
  document.querySelectorAll('[data-edit]').forEach(b=>b.disabled=!loaded||!editable||preview);
  for(const [act,disabled] of [['undo',!history.length],['redo',!future.length],['copy',selected?.kind!=='node'],['paste',!clipboard],['delete',!selection()],['save',saving||conflict||!dirty()]]){const b=document.querySelector('[data-act="'+act+'"]');b.disabled=b.disabled||disabled;}
  document.querySelectorAll('[data-act="svg"],[data-act="png"],[data-act="print"],[data-act="preview"]').forEach(b=>b.disabled=!loaded);
+ document.querySelector('[data-act="select"]').setAttribute('aria-pressed',String(tool==='select'&&!preview));
  document.querySelector('[data-act="connect"]').setAttribute('aria-pressed',String(tool==='connect'));
  document.querySelector('[data-act="pan"]').setAttribute('aria-pressed',String(tool==='pan'));
  document.body.classList.toggle('fc-pan',tool==='pan');document.body.classList.toggle('fc-preview',preview);
 }
 function select(kind,id){selected=kind?{kind,id}:null;render();properties();}
+function refreshFitNote(){
+ const info=props.querySelector('.fc-fit-note'),item=selection();
+ if(!info||selected?.kind!=='node'||!item)return;
+ const layout=textLayout(item);
+ info.hidden=!(layout.truncated||layout.size<item.fontSize);
+ info.textContent=layout.truncated?'Text exceeds the available area. Enlarge the shape or shorten the text; full text is retained.':'Text automatically fitted to '+layout.size+' px. Requested font size is retained.';
+}
 function properties(){
  props.replaceChildren();const item=selection();if(!item){props.textContent='Select a shape or connector.';return;}
  const title=document.createElement('strong');title.textContent=selected.kind==='node'?types[item.type][0]:'Connector';props.append(title);
@@ -76,11 +84,14 @@ function properties(){
   else if(kind!=='textarea')el.type=kind;
   for(const [k,v] of Object.entries(opts))if(k!=='values')el[k]=v;
   el.value=item[key];el.disabled=!editable||preview;l.append(el);props.append(l);
-  el.addEventListener('change',()=>{if(!editable||preview)return;const before=serialize();let value=el.value;if(kind==='number'){if(!Number.isFinite(el.valueAsNumber)){el.value=item[key];return;}value=clamp(el.valueAsNumber,Number(el.min),Number(el.max));}item[key]=value;commit(before);properties();});
+  const update=()=>{if(!editable||preview||selection()!==item)return;const before=serialize();let value=el.value;if(kind==='number'){if(!Number.isFinite(el.valueAsNumber)){el.value=item[key];return;}value=clamp(el.valueAsNumber,Number(el.min),Number(el.max));el.value=value;}item[key]=value;commit(before);};
+  // Text edits are committed while typing so Save works before focus leaves the field.
+  // Keep the property controls mounted; replacing them on blur swallowed the next click.
+  el.addEventListener(kind==='textarea'||kind==='text'?'input':'change',update);
  }
  if(selected.kind==='node'){
   field('Text','text','textarea',{maxLength:500});field('Font size','fontSize','number',{min:8,max:48});field('Alignment','align','select',{values:['left','center','right']});field('Fill','fill','color');field('Text color','textColor','color');field('Width','w','number',{min:40,max:1500});field('Height','h','number',{min:30,max:1500});
-  const layout=textLayout(item);if(layout.size<item.fontSize||layout.truncated){const info=document.createElement('p');info.className='fc-fit-note';info.textContent=layout.truncated?'Text exceeds the available area. Enlarge the shape or shorten the text; full text is retained.':'Text automatically fitted to '+layout.size+' px. Requested font size is retained.';props.append(info);}
+  const info=document.createElement('p');info.className='fc-fit-note';props.append(info);refreshFitNote();
   if(diagram.nodes.length>1){
    const group=document.createElement('div');group.className='fc-align-group';const label=document.createElement('label');label.textContent='Align shape to';const target=document.createElement('select');target.setAttribute('aria-label','Align shape to');
    for(const n of diagram.nodes.filter(n=>n.id!==item.id)){const option=document.createElement('option');option.value=n.id;option.textContent=(n.text.replace(/\s+/g,' ').trim()||types[n.type][0]).slice(0,80);target.append(option);}
@@ -160,7 +171,7 @@ printDialog.addEventListener('close',()=>{if(printDialog.returnValue!=='print')r
 async function save(){
  clearTimeout(timer);if(!editable||saving||conflict||!dirty()||(drag&&drag.kind!=='pan'))return;saving=true;const snapshot=serialize();status('Saving…');buttons();
  try{const response=await fetch('/api/flowcharts/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,diagram:JSON.parse(snapshot)})});const data=await response.json();if(!response.ok){if(response.status===409){conflict=true;throw Error(data.message||'Version conflict. Export before reload.');}if([401,402,403,404].includes(response.status)){editable=false;throw Error('Editing access lost. Export your unsaved work before leaving.');}throw Error(data.message||'Save failed. Retry.');}revision=data.revision;saved=snapshot;status(dirty()?'Unsaved changes':'All changes saved');}
- catch(e){status(e.message);if(!editable)properties();}
+ catch(e){status(e.message);if(!editable){$('fc-access').textContent='View only · Editing access lost';properties();}}
  finally{saving=false;buttons();if(!conflict&&editable&&dirty()&&saved===snapshot)schedule();}
 }
 function act(a){
@@ -171,10 +182,11 @@ function act(a){
  if(a==='copy'&&selected?.kind==='node'){clipboard=copy(selection());buttons();hint('Shape copied.');}
  if(a==='paste'&&clipboard&&diagram.nodes.length<300){const before=serialize(),n={...clipboard,id:newId(),x:clamp(clipboard.x+20,0,10000),y:clamp(clipboard.y+20,0,10000)};diagram.nodes.push(n);clipboard=copy(n);selected={kind:'node',id:n.id};commit(before);properties();}
  if(a==='delete'&&selection()){const before=serialize(),item=selection();if(selected.kind==='node'){diagram.nodes=diagram.nodes.filter(n=>n.id!==item.id);diagram.edges=diagram.edges.filter(e=>e.from!==item.id&&e.to!==item.id);}else diagram.edges=diagram.edges.filter(e=>e.id!==item.id);selected=null;commit(before);properties();}
+ if(a==='select'){preview=false;tool='select';source=null;document.querySelector('[data-act="preview"]').textContent='Preview';hint('Select or double-click a shape to edit its properties.');render();properties();}
  if(a==='connect'){tool=tool==='connect'?'select':'connect';source=null;hint(tool==='connect'?'Choose a source port, then a destination port.':'Select a shape.');render();}
  if(a==='pan'){tool=tool==='pan'?'select':'pan';source=null;hint(tool==='pan'?'Drag canvas to pan.':'Select a shape.');render();}
  if(a==='plus')zoomTo(zoom+.15);if(a==='minus')zoomTo(zoom-.15);if(a==='fit')fit();
- if(a==='preview'){preview=!preview;tool='select';source=null;document.querySelector('[data-act="preview"]').textContent=preview?'Exit preview':'Preview';render();properties();fit();}
+ if(a==='preview'){preview=!preview;tool='select';source=null;document.querySelector('[data-act="preview"]').textContent=preview?(editable?'Back to editing':'Exit preview'):'Preview';render();properties();fit();}
  if(a==='svg')download(svgBlob(),'svg');if(a==='png')png();if(a==='print'){printDialog.returnValue='';printDialog.showModal();}if(a==='save')save();
 }
 document.querySelectorAll('[data-act]').forEach(b=>b.addEventListener('click',()=>act(b.dataset.act)));
@@ -185,5 +197,5 @@ window.addEventListener('beforeunload',e=>{if(dirty()||saving){e.preventDefault(
 const parentId=data.parent_folder_id,back=document.querySelector('.fc-back');
 if(Number.isSafeInteger(parentId)&&parentId>0){back.href='/dashboard.html?page=workspace&folder='+parentId;back.title='Return to containing folder';}
 else{back.href='/dashboard.html';back.title='Return to Workspace dashboard';}
-diagram=data.diagram;revision=data.revision;name=data.name;editable=data.can_edit===true;loaded=true;saved=serialize();$('fc-name').textContent=name;$('fc-access').textContent=editable?'Editing · Auto-save enabled':'View only · Export available';document.title=name+' | Luqtech Flowchart Designer';$('fc-app').setAttribute('aria-busy','false');status(editable?'All changes saved':'Read only');render();properties();fit();}catch(e){status(e.message);$('fc-name').textContent='Unable to open flowchart';}})();
+diagram=data.diagram;revision=data.revision;name=data.name;editable=data.can_edit===true;loaded=true;saved=serialize();$('fc-name').textContent=name;$('fc-access').textContent=editable?'Editing · Select a shape to change its properties · Auto-save enabled':'View only · Manage permission or active access is required to edit';document.title=name+' | Luqtech Flowchart Designer';$('fc-app').setAttribute('aria-busy','false');status(editable?'All changes saved':'Read only');render();properties();fit();}catch(e){status(e.message);$('fc-name').textContent='Unable to open flowchart';}})();
 })();

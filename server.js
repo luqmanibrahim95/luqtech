@@ -27,7 +27,7 @@ const pool = require('./db/db');
 const { accessEnabled } = require('./utils/subscription_access');
 const { createAccessMiddleware } = require('./middleware/subscription_access');
 const { createDocumentAccess } = require('./middleware/company_document_access');
-const { mountProtectedAssets, mountDocumentGuards } = require('./middleware/protected_routes');
+const { mountProtectedAssets, mountRetiredModuleGuards } = require('./middleware/protected_routes');
 const subscriptionAccessEnabled = accessEnabled();
 const billingMode = require('./utils/billing_environment').resolveBillingMode();
 const billingService = createBillingService({ pool });
@@ -43,15 +43,13 @@ app.use(express.json());
 app.use(cookieParser(COOKIE_SECRET));
 app.use(parseUser);
 // Always protect private assets, including when billing and access enforcement are OFF.
-app.use('/uploads/procedures',moduleAccess.procedure);
-mountProtectedAssets(app,{root:__dirname,access,docs});
+mountRetiredModuleGuards(app);
+mountProtectedAssets(app,{root:__dirname,docs});
 
 // Import routes
 const companyRoutes = require('./routes/company');
 const authRoutes = require('./routes/auth');
 const planningRoutes = require('./routes/planning');
-const procedureRoutes = require('./routes/procedure');
-const formRoutes = require('./routes/forms');
 const orgChartRoute = require('./routes/org_chart');
 const departmentRoutes = require('./routes/department');
 const planningProjectRoutes = require('./routes/planning_projects');
@@ -66,7 +64,6 @@ app.use('/api', require('./routes/session').createSessionRouter(pool));
 app.use('/api', access.guard);
 app.get('/api/access/status', access.status);
 app.use('/api',moduleAccess.api);
-mountDocumentGuards(app,docs);
 app.use('/api',require('./routes/company_roles').createCompanyRolesRouter(pool));
 
 // Company billing replaces the Stage 1 temporary Checkout endpoint.
@@ -76,8 +73,6 @@ app.use('/api/custom-fields', require('./routes/company_custom_fields'));
 app.use('/api', companyRoutes);
 app.use('/api', authRoutes);
 app.use('/api', planningRoutes);
-app.use('/api/procedures', procedureRoutes);
-app.use('/api/forms', formRoutes);
 app.use('/api/org-chart', orgChartRoute); 
 app.use('/api/departments', departmentRoutes);
 app.use('/api/planning-projects', planningProjectRoutes);

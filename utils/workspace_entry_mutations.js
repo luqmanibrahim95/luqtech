@@ -1,4 +1,5 @@
 'use strict';
+const {isRetiredFormMenu}=require('./retired_workspace');
 const access=require('../routes/workspace_access');
 const roles=require('./company_roles');
 const {lockCompany}=require('./billing_admins');
@@ -7,10 +8,11 @@ const fs=require('node:fs/promises');
 const fail=(status,message)=>{throw roles.error(status,message);};
 const validId=id=>Number.isSafeInteger(id)&&id>0;
 const same=roles.same;
+const {isFlowchart}=require('./flowchart');
 const ownerMatches=(row,folder)=>folder.menu_scope==='company'
   ?same(row.company_id,folder.company_id)&&row.user_id==null
   :same(row.user_id,folder.user_id)&&row.company_id==null;
-const canManage=(actor,row,map)=>row?.menu_type==='folder'&&Number(row.is_active)===1&&access.treeContentManage(actor,row,map);
+const canManage=(actor,row,map)=>(row?.menu_type==='folder'||isFlowchart(row))&&Number(row.is_active)===1&&access.treeContentManage(actor,row,map);
 
 function planDeleteTree(actor,rows,originId,id,expectedName){
   const map=new Map(rows.map(m=>[String(m.id),m]));
@@ -27,11 +29,14 @@ function planDeleteTree(actor,rows,originId,id,expectedName){
   const tree=[root],seen=new Set();
   for(let i=0;i<tree.length;i++){
     const row=tree[i],key=String(row.id);
+    if(isRetiredFormMenu(row))fail(409,'Run the legacy module cleanup migration before deleting this folder.');
     if(seen.has(key)||same(row.id,originId)||!canManage(actor,row,map)||
        row.menu_scope!==origin.menu_scope||!ownerMatches(row,origin))
       fail(403,'Folder contains an inaccessible, inactive or non-folder entry. Nothing in this folder was deleted.');
     seen.add(key);
-    tree.push(...(children.get(key)||[]));
+    const descendants=children.get(key)||[];
+    if(isFlowchart(row)&&descendants.length)fail(409,'Flowchart contains invalid child entries.');
+    tree.push(...descendants);
     if(tree.length>250)fail(413,'Folder exceeds the 250-folder deletion limit. Delete smaller sections first.');
   }
   return tree;
@@ -81,11 +86,13 @@ async function getItem(c,ctx,map,origin,id,expectedName,type){
 
 async function deleteEntry(pool,user,originId,body,storageDir){
   const {id,type,expected_name,confirm_delete}=body||{};
-  if(!validId(id)||!['folder','file','note'].includes(type)||typeof expected_name!=='string'||confirm_delete!==true)
+  if(!validId(id)||!['folder','file','note','flowchart'].includes(type)||typeof expected_name!=='string'||confirm_delete!==true)
     fail(400,'Invalid selection or deletion confirmation.');
   const result=await withOrigin(pool,user,originId,async(c,ctx,rows,map,origin)=>{
     let folders=[],items=[];
-    if(type==='folder'){
+    if(type==='folder'||type==='flowchart'){
+      const root=map.get(String(id));
+      if(type==='flowchart'?!isFlowchart(root):root?.menu_type!=='folder')fail(409,'Entry type changed.');
       folders=planDeleteTree(ctx,rows,originId,id,expected_name);
       const ids=folders.map(m=>m.id);
       const selected=new Set(ids.map(String));
@@ -94,14 +101,16 @@ async function deleteEntry(pool,user,originId,body,storageDir){
       if(children.some(m=>!selected.has(String(m.id))))fail(409,'Folder contains an invalid ownership boundary. Nothing was deleted.');
       [items]=await c.query('SELECT * FROM workspace_items WHERE menu_id IN (?) ORDER BY id FOR UPDATE',[ids]);
       if(items.length>1000)fail(413,'Folder exceeds the 1000-file/note deletion limit. Delete smaller sections first.');
-      for(const item of items)validateItem(item,origin);
+      for(const item of items){if(isFlowchart(map.get(String(item.menu_id))))fail(409,'Flowchart contains invalid files or notes.');validateItem(item,origin);}
     }else items=[await getItem(c,ctx,map,origin,id,expected_name,type)];
     if(items.length){
       const [deleted]=await c.query('DELETE FROM workspace_items WHERE id IN (?)',[items.map(m=>m.id)]);
       if(deleted.affectedRows!==items.length)fail(409,'Items changed. Nothing was deleted.');
     }
     // Leaf-first and recheck emptiness at each write. No database cascade is relied upon.
+    const charts=folders.filter(isFlowchart).length;
     for(const folder of [...folders].reverse()){
+      if(isFlowchart(folder))await c.query('DELETE FROM workspace_flowcharts WHERE menu_id=?',[folder.id]);
       const [deleted]=await c.query(`DELETE sm FROM sidebar_menus AS sm
         LEFT JOIN sidebar_menus AS child ON child.parent_id=sm.id
         LEFT JOIN workspace_items AS wi ON wi.menu_id=sm.id
@@ -110,9 +119,9 @@ async function deleteEntry(pool,user,originId,body,storageDir){
       if(deleted.affectedRows!==1)fail(409,'Folder contents changed. Nothing in this selection was deleted.');
     }
     if(origin.menu_scope==='company')await roles.audit(c,ctx.company_id,ctx.id,null,'workspace_entry_deleted',{
-      type,id,origin_id:originId,name:expected_name,folders:folders.length,items:items.length
+      type,id,origin_id:originId,name:expected_name,folders:folders.length-charts,items:items.length,...(charts?{flowcharts:charts}:{})
     });
-    return {folders:folders.length,items:items.length,paths:[...new Set(items.filter(m=>m.item_type==='file').map(m=>m.storage_path))]};
+    return {folders:folders.length-charts,items:items.length,...(charts?{flowcharts:charts}:{}),paths:[...new Set(items.filter(m=>m.item_type==='file').map(m=>m.storage_path))]};
   });
   // Only unlink after a confirmed commit. Never unlink a path referenced by another item.
   let cleanupWarnings=0;
@@ -123,7 +132,7 @@ async function deleteEntry(pool,user,originId,body,storageDir){
       await fs.unlink(path.join(storageDir,file));
     }catch(e){if(e.code!=='ENOENT'){cleanupWarnings++;console.error('Workspace storage cleanup failed:',e.code||e.name);}}
   }
-  return {success:true,folders:result.folders,items:result.items,cleanup_warnings:cleanupWarnings};
+  return {success:true,folders:result.folders,items:result.items,...(result.flowcharts?{flowcharts:result.flowcharts}:{}),cleanup_warnings:cleanupWarnings};
 }
 
 async function renameEntry(pool,user,originId,id,body){

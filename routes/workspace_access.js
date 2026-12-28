@@ -1,3 +1,4 @@
+const {isRetiredFormMenu}=require('../utils/retired_workspace');
 const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
 const admin=u=>Number(u.is_admin)===1;
 const manage=(u,m)=>m.menu_scope==='company'?admin(u)&&same(u.company_id,m.company_id)&&(m.manage_mode!=='selected'||managerIds(m).includes(String(u.id))):m.menu_scope==='personal'&&same(u.id,m.user_id);
@@ -29,7 +30,7 @@ function permissionMode(scope,parentId,body,old){
  return mode;
 }
 function treeVisible(u,m,map){const seen=new Set();while(m){const id=String(m.id);if(seen.has(id)||!visible(u,effectiveMenu(m,map)))return false;seen.add(id);if(m.parent_id==null)return true;const p=map.get(String(m.parent_id));if(!p||p.menu_scope!==m.menu_scope||!(m.menu_scope==='company'?same(p.company_id,m.company_id):same(p.user_id,m.user_id)))return false;m=p}return false}
-async function menus(db,u){const [r]=await db.query("SELECT * FROM sidebar_menus WHERE (menu_scope='company' AND company_id=?) OR (menu_scope='personal' AND user_id=?) ORDER BY sort_order,id",[u.company_id,u.id]);return r}
+async function menus(db,u){const [r]=await db.query("SELECT * FROM sidebar_menus WHERE (menu_scope='company' AND company_id=?) OR (menu_scope='personal' AND user_id=?) ORDER BY sort_order,id",[u.company_id,u.id]);return r.filter(m=>!isRetiredFormMenu(m))}
 async function allowed(db,u,id){const c=await context(db,u),r=await menus(db,u),map=new Map(r.map(m=>[String(m.id),m]));return treeVisible(c,map.get(String(id)),map)}
 async function config(db,u,scope,b,old){const v=b.access_visibility??old?.access_visibility??'all';if(!['all','admin','members','departments','hidden'].includes(v)||scope==='personal'&&!['all','hidden'].includes(v))throw Error('Invalid visibility');let t=[];if(['members','departments'].includes(v)){const raw=b.access_targets??targets(old||{});if(!Array.isArray(raw)||raw.length>1000||raw.some(x=>!/^\d+$/.test(String(x))))throw Error('Invalid targets');t=[...new Set(raw.map(String))];if(!t.length&&v==='members')return [v,'[]'];if(!t.length)throw Error('Select at least one target');const [r]=await db.query(`SELECT id FROM ${v==='members'?'users':'departments'} WHERE company_id=? AND id IN (?)`,[u.company_id,t]);if(r.length!==t.length)throw Error('Invalid company targets')}return [v,JSON.stringify(t)]}
 function managerIds(m){try{return JSON.parse(m.manage_targets||'[]').map(String)}catch{return []}}

@@ -54,6 +54,22 @@ const server=createServer(async(req,res)=>{
  await page.evaluate(()=>{window.print=()=>{};});await page.locator('[data-act=print]').click();await page.locator('#fc-print-style').selectOption('controlled');await page.locator('#fc-company').fill('Fixture Company');await page.locator('#fc-docno').fill('EN-FC-01');await page.getByRole('button',{name:'Continue',exact:true}).click();await page.waitForFunction(()=>document.getElementById('fc-print').textContent.includes('EN-FC-01'));const pdf=await page.pdf();assert.equal(pdf.subarray(0,4).toString(),'%PDF');
  if(process.env.FLOWCHART_SCREENSHOT)await page.screenshot({path:process.env.FLOWCHART_SCREENSHOT});
  await page.reload();await page.locator('#fc-app[aria-busy=false]').waitFor();assert.equal(await page.locator('[data-node]').count(),2);assert.equal(await page.locator('[data-edge]').count(),1);
+ // Reopen and edit existing saved shapes and save without leaving the text input.
+ const existing=diagram.nodes[0].id;
+ await page.locator('[data-act=pan]').click();
+ await page.locator('[data-act=select]').click();
+ await page.locator('[data-node="'+existing+'"]').click();
+ await page.locator('#fc-props textarea').fill('Reopened and edited');
+ await page.locator('[data-act=save]').click();
+ await page.waitForFunction(()=>document.getElementById('fc-status').textContent==='All changes saved');
+ assert.equal(diagram.nodes[0].text,'Reopened and edited');
+ await page.reload();await page.locator('#fc-app[aria-busy=false]').waitFor();
+ await page.locator('[data-node="'+existing+'"]').click();
+ assert.equal(await page.locator('#fc-props textarea').inputValue(),'Reopened and edited');
+ await page.locator('[data-act=preview]').click();
+ assert.equal(await page.locator('[data-act=save]').isDisabled(),true);
+ await page.locator('[data-act=preview]').click();
+ assert.equal(await page.getByRole('button',{name:'Process',exact:true}).isEnabled(),true);
  // V1.1: test cursor-anchored canvas-only zoom, native wheel, middle pan and double-middle fit.
  const nav=await page.locator('#fc-scroll').boundingBox(),mouse={x:nav.x+nav.width*.58,y:nav.y+nav.height*.45};
  const zoomValue=()=>page.locator('#fc-zoom').textContent();

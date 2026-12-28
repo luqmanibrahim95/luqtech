@@ -26,8 +26,13 @@ function validateDiagram(d){
   if(Buffer.byteLength(JSON.stringify(clean))>85000)invalid('Diagram exceeds the 85 KB limit.');
   return clean;
 }
+function readStoredDiagram(value){
+  if(Buffer.isBuffer(value))value=value.toString('utf8');
+  if(typeof value==='string')value=JSON.parse(value);
+  return validateDiagram(value);
+}
 function permission(actor,menu,map){
   if(!isFlowchart(menu)||!access.treeVisible(actor,menu,map))return 'none';
   return access.treeContentManage(actor,menu,map)?'manage':'view';
 }
-module.exports={MARKER,isFlowchart,validateDiagram,permission};
+module.exports={MARKER,isFlowchart,validateDiagram,readStoredDiagram,permission};

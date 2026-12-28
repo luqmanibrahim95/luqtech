@@ -37,7 +37,7 @@ test('legal pages are public and protected routes remain protected',async t=>{
     assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/text\/css/);
   }
   assert.equal((await get('/dashboard.html')).status,302);
-  assert.equal((await get('/uploads/procedures/test.pdf')).status,401);
+  assert.equal((await get('/uploads/procedures/test.pdf')).status,404);
   assert.equal((await get('/uploads/profiles/test.png')).status,401);
   assert.equal((await get('/SQL')).status,404);
   assert.equal((await get('/.env')).status,404);

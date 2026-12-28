@@ -238,7 +238,7 @@ test('Actual add handler returns the inserted ID only after transaction commit',
       }
     };
     const ctx={router:{post(url,fn){assert.equal(url,'/add');handler=fn;}},
-      pool:{getConnection:async()=>c},roles:{...roles,audit:async()=>{}},
+      pool:{getConnection:async()=>c},roles:{...roles,audit:async()=>{}},isRetiredTarget:require('../utils/retired_workspace').isRetiredTarget,
       getCurrentUser:async()=>user,lockCompanyActor:async()=>user,
       access:{contentManageable:async()=>true,config:async()=>['all','[]'],management:async()=>['all','[]'],validateManagers:async()=>{}},
       console:{error(){}}

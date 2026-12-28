@@ -13,7 +13,7 @@ const menus=[
 ];
 const user={id:1,fullname:'Test User',company_id:55,company_name:'Test',is_admin:1,is_primary:true};
 const session={sessionMarker:'test',serverNow:Date.now(),idleExpiresAt:Date.now()+3600000,absoluteExpiresAt:Date.now()+7200000,warningMs:60000};
-const calls=[],badCalls=[];let mode='full';
+const calls=[],badCalls=[],commands=[];let mode='full';
 const server=createServer((req,res)=>{
  const u=new URL(req.url,'http://localhost'),json=x=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(x));};
  if(u.pathname==='/api/check-user')return json({user,session});
@@ -27,6 +27,15 @@ const server=createServer((req,res)=>{
  }
  if(u.pathname==='/api/sidebar/move/21'&&req.method==='PUT'){
    let body='';req.on('data',c=>body+=c);req.on('end',()=>{const data=JSON.parse(body);calls.push(data);if(data.expected_parent_id!==menus[3].parent_id){res.statusCode=409;return json({success:false,message:'Stale source'});}menus[3].parent_id=data.parent_id;json({success:true});});return;
+ }
+ if(u.pathname==='/api/sidebar/rename/21'&&req.method==='PUT'){
+  let body='';req.on('data',c=>body+=c);req.on('end',()=>{const data=JSON.parse(body);commands.push(['rename',data]);menus[3].menu_name=data.menu_name;json({success:true});});return;
+ }
+ if(u.pathname==='/api/workspace/2/copy-entries'&&req.method==='POST'){
+  let body='';req.on('data',c=>body+=c);req.on('end',()=>{const data=JSON.parse(body);commands.push(['copy',data]);menus.push({...menus[3],id:23,menu_name:menus[3].menu_name+' (Copy)'});json({success:true,folders:0,items:0,flowcharts:1});});return;
+ }
+ if(u.pathname==='/api/workspace/2/delete-entry'&&req.method==='POST'){
+  let body='';req.on('data',c=>body+=c);req.on('end',()=>{const data=JSON.parse(body);commands.push(['delete',data]);const idx=menus.findIndex(m=>m.id===data.id);if(idx<0||data.type!=='flowchart'){res.statusCode=400;return json({success:false});}menus.splice(idx,1);json({success:true,folders:0,items:0,flowcharts:1});});return;
  }
  if(/^\/api\/flowcharts\/\d+$/.test(u.pathname)&&req.method==='GET'){
    const chart=menus.find(m=>m.id===Number(u.pathname.split('/').pop())&&m.target_url==='/flowchart.html');
@@ -56,28 +65,31 @@ const server=createServer((req,res)=>{
   assert.equal(await chart().getAttribute('draggable'),'true');
   assert.notEqual(await page.locator('[data-workspace-flowchart-row="22"]').getAttribute('draggable'),'true');
   assert.equal(await page.locator('[data-workspace-flowchart-row="22"] .workspace-flowchart-move').isVisible(),false);
-  // Sidebar move picker: only same-scope authorised folders, cancel is non-mutating.
-  await chart().locator(':scope > .custom-menu-row').hover();
-  await chart().locator(':scope > .custom-menu-row .custom-menu-more-item-btn').click();
-  await chart().getByText('Move to…').click();
+  // Flowchart Properties uses the same parent picker as folders; cancel does not mutate.
+  const props=async()=>{await chart().locator(':scope > .custom-menu-row').hover();await chart().locator(':scope > .custom-menu-row .custom-menu-more-item-btn').click();await chart().getByText('Properties',{exact:false}).click();await page.locator('#customMenuBackdrop:not([hidden])').waitFor();};
+  await props();
+  await page.locator('#customMenuParentButton').click();
   await page.getByRole('button',{name:'Pilih Quality Manual',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Pilih Restricted',exact:true}).count(),0);
-  accept=false;await page.getByRole('button',{name:'Pilih Quality Manual',exact:true}).click();
-  assert.equal(calls.length,0);accept=true;
-  await chart().locator(':scope > .custom-menu-row').hover();
-  await chart().locator(':scope > .custom-menu-row .custom-menu-more-item-btn').click();
-  await chart().getByText('Move to…').click();
   await page.getByRole('button',{name:'Pilih Quality Manual',exact:true}).click();
+  accept=false;await page.locator('#customMenuForm button[type="submit"]').click();
+  assert.equal(calls.length,0);accept=true;
+  await page.locator('#customMenuForm button[type="submit"]').click();
   await row().waitFor();await waitMove(1);
   assert.deepEqual(calls[0],{parent_id:1,expected_parent_id:null,confirm_move:true});
   assert.ok(confirmations.some(m=>m.includes('diagram, ID and ownership')));
-  // Same numeric ID remains a separate file; chart cannot enter bulk download/copy/delete.
   assert.equal(await page.locator('[data-workspace-entry-key="file:21"]').count(),1);
   await page.locator('#workspaceMoreBtn').click();await page.locator('#workspaceSelectAll').click();
-  assert.equal(await page.locator('#workspaceSelectedCount').innerText(),'2 selected');
-  assert.equal(await row().locator('input[type=checkbox]').count(),0);
-  await row().getByRole('button',{name:'Move IQC Flow'}).click();
+  assert.equal(await page.locator('#workspaceSelectedCount').innerText(),'4 selected (view)');
+  assert.equal(await row().locator('input[type=checkbox]').count(),1);
+  await row().click();await row().click({button:'right'});
+  const labels=await page.locator('.workspace-folder-context button').allTextContents();
+  assert.deepEqual(labels.map(v=>v.slice(1)),['Open','Edit','Download','Rename','Copy','Delete','Properties']);
+  await page.locator('[data-context-action="properties"]').click();
+  await page.locator('#customMenuBackdrop:not([hidden])').waitFor();
+  await page.locator('#customMenuParentButton').click();
   await page.getByRole('button',{name:'Pilih Quality Manual / Incoming Inspection',exact:true}).click();
+  await page.locator('#customMenuForm button[type="submit"]').click();
   await row().waitFor({state:'detached'});await waitMove(2);
   await page.locator('[data-open-folder="2"]').dblclick();
   await row().waitFor();
@@ -89,7 +101,7 @@ const server=createServer((req,res)=>{
   await chart().dragTo(folder(2).locator(':scope > .custom-menu-row'));
   await row().waitFor();await waitMove(4);
   await row().click({button:'right'});
-  await page.locator('[data-context-action="open"]').click();
+  await page.locator('[data-context-action="edit"]').click();
   await page.waitForURL('**/flowchart.html?id=21');
   await page.locator('#fc-app[aria-busy=false]').waitFor();
   assert.equal(await page.locator('.fc-back').getAttribute('href'),'/dashboard.html?page=workspace&folder=2');
@@ -104,6 +116,20 @@ const server=createServer((req,res)=>{
   await page.locator('.fc-back').click();
   await page.waitForURL('**/dashboard.html?page=workspace&folder=2');
   await row().waitFor();
+  // The context menu calls the actual typed Workspace operations.
+  await row().click({button:'right'});await page.locator('[data-context-action=rename]').click();
+  const input=page.getByRole('textbox',{name:'Rename flowchart'});
+  await input.fill('Renamed IQC Flow');await input.press('Enter');
+  await row().getByText('Renamed IQC Flow').waitFor();
+  assert.deepEqual(commands[0],['rename',{menu_name:'Renamed IQC Flow'}]);
+  await row().click({button:'right'});await page.locator('[data-context-action=copy]').click();
+  await page.keyboard.press('Control+v');
+  const copied=page.locator('[data-workspace-flowchart-row="23"]');await copied.waitFor();
+  assert.deepEqual(commands[1],['copy',{source_folder_id:2,entries:[{id:21,type:'flowchart',expected_name:'Renamed IQC Flow'}]}]);
+  await copied.click({button:'right'});await page.locator('[data-context-action=delete]').click();
+  await copied.waitFor({state:'detached'});
+  assert.deepEqual(commands[2],['delete',{id:23,type:'flowchart',expected_name:'Renamed IQC Flow (Copy)',confirm_delete:true}]);
+  assert.equal(await row().count(),1);
   // Direct link after chart has moved; URL is unchanged and current location is resolved again.
   menus[3].parent_id=1;
   await page.goto(url+'/flowchart.html?id=21&returnTo=https://example.invalid');
@@ -116,7 +142,9 @@ const server=createServer((req,res)=>{
   mode='read_only';
   await page.goto(url+'/dashboard.html?page=workspace&folder=2');
   await row().waitFor();
-  assert.equal(await row().locator('.workspace-flowchart-move').isVisible(),false);
+  assert.equal(await row().locator('.workspace-flowchart-move').count(),0);
+  await row().click({button:'right'});assert.equal(await page.locator('[data-context-action=edit]').isDisabled(),true);
+  await page.keyboard.press('Escape');
   assert.notEqual(await row().getAttribute('draggable'),'true');
   assert.equal(await chart().locator(':scope > .custom-menu-row .custom-menu-more-item-btn').count(),0);
   await row().locator('[data-open-flowchart="21"]').dblclick();

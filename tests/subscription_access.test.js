@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const express=require('express');
 const {GRACE_SECONDS,accessEnabled,accessHistory,evaluate,createAccessService}=require('../utils/subscription_access');
 const {createAccessMiddleware}=require('../middleware/subscription_access');
-const {createDocumentAccess}=require('../middleware/company_document_access');
+const {mountRetiredModuleGuards}=require('../middleware/protected_routes');
 const NOW=1797827462;
 const active={provider_mode:'sandbox',status:'active',stripe_subscription_id:'sub_mock',period_start:NOW-100,period_end:NOW+100,synced_at:NOW,access_ever_active:1,cancel_at_period_end:0};
 const sandbox={LUQTECH_ACCESS_MODE:'sandbox',NODE_ENV:'development',STRIPE_SECRET_KEY:'sk_test_mock',DB_HOST:'127.0.0.1',DB_NAME:'luqtech_testing-261211',APP_BASE_URL:'http://localhost:3000'};
@@ -110,28 +110,18 @@ test('HTTP access checks hold for direct API requests, admin and member, billing
     assert.equal(calls.includes('DELETE /workspace/items/1'),false);
   }finally{await new Promise(r=>server.close(r));}
 });
-test('document route guard checks company and form field ownership before handlers',async()=>{
-  const pool={query:async(sql,args)=>{
-    if(sql.includes('id IN'))return [args[1].length===1&&args[1][0]==='10'?[{id:10}]:[]];
-    if(sql.includes('pdf_file'))return [args[0]==='/uploads/procedures/100.pdf'?[{company_id:1,pdf_file:args[0]}]:[]];
-    return [String(args[0])==='1'&&args[1]===1?[{id:1}]:[]];
-  }};
-  const docs=createDocumentAccess(pool);
-  const app=express();app.use(express.json());app.use((req,res,next)=>{req.user={id:1,company_id:1};next();});
-  app.use('/procedures',docs.procedure);app.use('/forms',docs.forms);app.use('/uploads/procedures',docs.pdf);
-  app.use((req,res)=>res.json({ok:true}));
+test('Retired API paths do not query billing or legacy tables, even with active subscription',async()=>{
+  const app=express();let calls=0;
+  mountRetiredModuleGuards(app);
+  app.use('/api',(_req,res)=>{calls++;res.sendStatus(200);});
   const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
   const base='http://127.0.0.1:'+server.address().port;
-  const request=(method,path,body)=>fetch(base+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
   try{
-    assert.equal((await request('GET','/procedures/1')).status,200);
-    assert.equal((await request('GET','/procedures/2')).status,404);
-    assert.equal((await request('POST','/procedures/upload-pdf/2',{})).status,404);
-    assert.equal((await request('GET','/forms/record/2')).status,404);
-    assert.equal((await request('POST','/forms/create',{linked_procedure_id:2})).status,404);
-    assert.equal((await request('POST','/forms/submit',{form_id:1,values:[{field_id:11}]})).status,404);
-    assert.equal((await request('POST','/forms/submit',{form_id:1,values:[{field_id:10}]})).status,200);
-    assert.equal((await request('GET','/uploads/procedures/100.pdf')).status,200);
-    assert.equal((await request('GET','/uploads/procedures/200.pdf')).status,404);
-  }finally{await new Promise(r=>server.close(r));}
+    for(const [method,path] of [['GET','/api/forms/list'],['POST','/api/forms/create'],['GET','/api/procedures/list'],['POST','/api/procedures/upload-pdf/1']]){
+      const res=await fetch(base+path,{method});assert.equal(res.status,404);assert.equal(res.headers.get('cache-control'),'private, no-store');
+    }
+    assert.equal(calls,0);
+    assert.equal((await fetch(base+'/api/workspace/1')).status,200);
+    assert.equal(calls,1);
+  }finally{server.closeAllConnections?.();await new Promise(r=>server.close(r));}
 });

@@ -23,13 +23,14 @@ function files(){return [
 ];}
 function fixture(options={}){
   let rows=options.rows||tree(),items=options.items||files(),snapshot,commits=0,rollbacks=0;
+  let diagrams=new Set(options.diagrams||[]);
   const queries=[];
   const actor=options.actor||admin;
   const db={
     async getConnection(){return this;},
-    async beginTransaction(){snapshot=structuredClone({rows,items});},
+    async beginTransaction(){snapshot=structuredClone({rows,items,diagrams});},
     async commit(){if(options.failCommit)throw Error('commit unavailable');commits++;snapshot=null;},
-    async rollback(){rollbacks++;if(snapshot){rows=snapshot.rows;items=snapshot.items;snapshot=null;}},
+    async rollback(){rollbacks++;if(snapshot){rows=snapshot.rows;items=snapshot.items;diagrams=snapshot.diagrams;snapshot=null;}},
     release(){},
     async query(sql,args){
       queries.push({sql,args});
@@ -45,6 +46,7 @@ function fixture(options={}){
         assert.equal(commits,1,'storage check must follow successful commit');
         return [items.filter(r=>r.storage_path===args[0])];
       }
+      if(sql.startsWith('DELETE FROM workspace_flowcharts'))return [{affectedRows:diagrams.delete(args[0])?1:0}];
       if(sql.startsWith('DELETE FROM workspace_items')){
         const old=items.length;items=items.filter(r=>!args[0].includes(r.id));return [{affectedRows:old-items.length}];
       }
@@ -60,7 +62,7 @@ function fixture(options={}){
       throw Error('Unexpected SQL: '+sql);
     }
   };
-  return {db,queries,rows:()=>rows,items:()=>items,commits:()=>commits,rollbacks:()=>rollbacks};
+  return {db,queries,rows:()=>rows,items:()=>items,diagrams:()=>diagrams,commits:()=>commits,rollbacks:()=>rollbacks};
 }
 async function storage(t){
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'luq-delete-'));
@@ -171,4 +173,17 @@ test('Existing subscription guard rejects the new mutations for setup/read-only;
       assert.equal(next,allowed);assert.equal(res.code,allowed?200:402);
     }
   }
+});
+
+test('Flowchart deletion is location-bound and cannot delete a same-ID uploaded file; nested flowcharts are deleted atomically',async t=>{
+ const dir=await storage(t);
+ const rows=tree();rows.push({...base,id:101,parent_id:9,menu_name:'Chart',menu_type:'module',target_url:'/flowchart.html',permission_mode:'inherit'});
+ rows.push({...base,id:104,parent_id:11,menu_name:'Nested chart',menu_type:'module',target_url:'/flowchart.html',permission_mode:'inherit'});
+ const f=fixture({rows,diagrams:[101,104]});
+ await assert.rejects(deleteEntry(f.db,admin,9,{id:101,type:'flowchart',expected_name:'Old',confirm_delete:true},dir),{status:409});
+ const result=await deleteEntry(f.db,admin,9,{id:101,type:'flowchart',expected_name:'Chart',confirm_delete:true},dir);
+ assert.equal(result.flowcharts,1);assert.equal(f.items().some(i=>i.id===101),true);assert.equal(f.diagrams().has(101),false);
+ const f2=fixture({rows:f.rows(),items:f.items(),diagrams:[104]});
+ const nested=await deleteEntry(f2.db,admin,9,{id:10,type:'folder',expected_name:'Project',confirm_delete:true},dir);
+ assert.equal(nested.flowcharts,1);assert.equal(f2.diagrams().has(104),false);
 });

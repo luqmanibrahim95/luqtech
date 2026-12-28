@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   let activeTab='roles',selectedFolder=null;
-  const modules=[['planning','Planning'],['procedure','Procedure'],['forms','Forms']];
+  const modules=[['planning','Planning']];
   const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   async function api(path='',method='GET',body){
     const response=await fetch('/api/company-roles'+path,{method,cache:'no-store',headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});

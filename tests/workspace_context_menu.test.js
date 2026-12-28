@@ -161,13 +161,14 @@ test('The shared editor uses the folder name in its heading and preserves other 
   const heading=source.slice(source.indexOf('    const editingFolder=menu?.menu_type'),source.indexOf('    if (customSaveButton) customSaveButton.textContent = menu'));
   assert.ok(heading.length>0);
   const subtitle={},customTitle={};
-  const context={customTitle,document:{getElementById(id){assert.equal(id,'customMenuSubtitle');return subtitle;}}};
+  const context={customTitle,isFlowchartMenu:m=>m?.menu_type==='module'&&m.target_url==='/flowchart.html',document:{getElementById(id){assert.equal(id,'customMenuSubtitle');return subtitle;}}};
   vm.createContext(context);
   for(const [menu,parentFolder,expected,hidden,flowchart=false] of [
     [{menu_type:'folder',menu_name:'RMU & Cable'},null,'RMU & Cable Properties',true],
     [{menu_type:'folder',menu_name:'<Folder>'},null,'<Folder> Properties',true],
     [{menu_type:'link',menu_name:'Link'},null,'Link Settings',false],
     [{menu_type:'module',menu_name:'Module'},null,'Menu Settings',false],
+    [{menu_type:'module',menu_name:'Flowchart',target_url:'/flowchart.html'},null,'Flowchart Properties',true],
     [null,{menu_name:'Drawing'},'New Folder',false],
     [null,null,'Add Custom Menu',false],
     [null,null,'Add Flowchart',false,true]

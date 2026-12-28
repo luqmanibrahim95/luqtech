@@ -1,5 +1,5 @@
 'use strict';
-const MODULES=Object.freeze(['planning','procedure','forms']);
+const MODULES=Object.freeze(['planning']);
 const LEVELS=new Set(['none','view','manage']);
 const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
 const admin=u=>Number(u?.is_admin)===1;

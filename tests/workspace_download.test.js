@@ -204,3 +204,21 @@ test('A single empty folder produces a valid named ZIP, and cancelled stream can
   await iterator.next();controller.abort();
   await assert.rejects(async()=>{for await(const _part of iterator){}},{name:'AbortError'});
 });
+
+test('Flowchart ZIP download includes visible diagrams only and verifies latest revision; same numeric file ID stays separate',async t=>{
+ const dir=await storage(t),f=fixture();
+ const chart=folder(11+100,10,'Inspection',{menu_type:'module',target_url:'/flowchart.html'});
+ const nested=folder(112,12,'Nested flow',{menu_type:'module',target_url:'/flowchart.html'});
+ const hidden=folder(113,15,'Hidden flow',{menu_type:'module',target_url:'/flowchart.html'});
+ f.rows.push(chart,nested,hidden);
+ f.items.push(file(111,10,'Same ID.pdf','test.pdf'));
+ let revision=2;const old=f.db.query;
+ f.db.query=async(sql,args)=>sql.includes('FROM workspace_flowcharts')?[[{diagram_json:JSON.stringify({version:1,nodes:[],edges:[]}),revision}]]:old(sql,args);
+ const plan=await planDownload(f.db,actor,10,request(root,entry(111,'flowchart','Inspection'),entry(111,'file','Same ID.pdf'),loose),dir);
+ const output=unpack(await zip(plan));
+ assert.deepEqual(JSON.parse(output.get('Inspection.flowchart.json').data),{version:1,nodes:[],edges:[]});
+ assert.ok(output.has('RMU/Drawing/Nested flow.flowchart.json'));assert.ok(output.has('Report.pdf'));assert.ok(output.has('Same ID.pdf'));
+ assert.ok(![...output.keys()].some(x=>x.includes('Hidden flow')));
+ await verifyPlanAccess(f.db,actor,plan);revision++;
+ await assert.rejects(verifyPlanAccess(f.db,actor,plan),{status:409});
+});

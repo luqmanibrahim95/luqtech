@@ -10,8 +10,6 @@ const setupWritePatterns=[/^PUT \/departments\/\d+$/,/^DELETE \/departments\/\d+
 const readPaths=[
   /^\/planning-(tasks|dependencies|columns|task-values)$/,
   /^\/planning-(projects|calendars)(\/\d+)?$/,
-  /^\/procedures\/(list|\d+|detail\/\d+)$/,
-  /^\/forms\/(list|detail\/\d+|records\/\d+|record\/\d+)$/,
   /^\/custom-fields\/(definitions|member\/(me|\d+))$/,
   /^\/org-chart(\/(get|company-members))?$/,
   /^\/sidebar(\/manage)?$/,

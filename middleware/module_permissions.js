@@ -3,8 +3,6 @@ const roles=require('../utils/company_roles');
 function classify(path){
   const p=path.toLowerCase().replace(/\/+$/,'');
   if(/^\/planning-(tasks|projects|calendars|dependencies|columns|task-values)(\/|$)/.test(p))return 'planning';
-  if(/^\/procedures(\/|$)/.test(p))return 'procedure';
-  if(/^\/forms(\/|$)/.test(p))return 'forms';
   return null;
 }
 function createModuleGuard(pool){
@@ -23,6 +21,6 @@ function createModuleGuard(pool){
     };
   }
   const guards=Object.fromEntries(roles.MODULES.map(k=>[k,guardFor(k)]));
-  return {api(req,res,next){const key=classify(req.path);return key?guards[key](req,res,next):next();},procedure:guards.procedure};
+  return {api(req,res,next){const key=classify(req.path);return key?guards[key](req,res,next):next();}};
 }
 module.exports={classify,createModuleGuard};

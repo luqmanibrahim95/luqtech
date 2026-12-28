@@ -4,6 +4,7 @@ const router = express.Router();
 const pool = require('../db/db');
 const access = require('./workspace_access');
 const {MARKER,isFlowchart}=require('../utils/flowchart');
+const {isRetiredFormMenu,isRetiredTarget}=require('../utils/retired_workspace');
 const roles = require('../utils/company_roles');
 const {lockCompany}=require('../utils/billing_admins');
 async function lockCompanyActor(c,user){
@@ -164,6 +165,7 @@ router.post('/add', async (req, res) => {
         }
 
         const finalUrl = creatingFlowchart?MARKER:(target_url || null);
+        if(isRetiredTarget(finalUrl))return res.status(400).json({message:'This module has been retired.'});
         if(!creatingFlowchart&&finalType==='module'&&finalUrl===MARKER)return res.status(400).json({success:false,message:'Use Add Flowchart.'});
         if (finalType === 'link' && !finalUrl) {
             return res.status(400).json({ success: false, message: 'Sila masukkan URL untuk menu Link.' });
@@ -419,7 +421,7 @@ router.put('/rename/:id', async(req,res)=>{
     if(!Number.isSafeInteger(id)||id<=0||typeof name!=='string'||!name.trim()||name.trim().length>100||
        Object.keys(req.body||{}).some(key=>key!=='menu_name'))throw roles.error(400,'Invalid folder name.');
     const [[initial]]=await pool.query('SELECT * FROM sidebar_menus WHERE id = ?',[id]);
-    if(!initial||initial.menu_type!=='folder')throw roles.error(404,'Folder not found.');
+    if(!initial||(initial.menu_type!=='folder'&&!isFlowchart(initial)))throw roles.error(404,'Folder not found.');
     const company=initial.menu_scope==='company';
     if(company?!roles.same(user.company_id,initial.company_id):initial.menu_scope!=='personal'||!roles.same(user.id,initial.user_id))
       throw roles.error(403,'Manage permission required.');
@@ -428,10 +430,10 @@ router.put('/rename/:id', async(req,res)=>{
     if(company)actor=await lockCompanyActor(c,user);
     else {[[actor]]=await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]);if(!roles.eligible(actor))throw roles.error(403,'Account access required.');}
     const [[folder]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[id]);
-    if(!folder||folder.menu_type!=='folder'||Number(folder.is_active)!==1||folder.menu_scope!==initial.menu_scope||
+    if(!folder||(folder.menu_type!=='folder'&&!isFlowchart(folder))||Number(folder.is_active)!==1||folder.menu_scope!==initial.menu_scope||
        !await access.contentManageable(c,actor,id))throw roles.error(403,'Manage permission required.');
     await c.query('UPDATE sidebar_menus SET menu_name=? WHERE id=?',[name.trim(),id]);
-    if(company)await roles.audit(c,actor.company_id,actor.id,null,'workspace_folder_renamed',{folder_id:id,previous:folder.menu_name,next:name.trim()});
+    if(company)await roles.audit(c,actor.company_id,actor.id,null,isFlowchart(folder)?'workspace_flowchart_renamed':'workspace_folder_renamed',{folder_id:id,previous:folder.menu_name,next:name.trim()});
     await c.commit();res.json({success:true});
   }catch(e){if(c)await c.rollback().catch(()=>{});res.status(e.status||500).json({success:false,message:e.status?e.message:'Unable to rename folder.'});}
   finally{if(c)c.release();}
@@ -560,6 +562,7 @@ router.put('/update/:id', async (req, res) => {
         }
 
         const menu = rows[0];
+        if(isRetiredFormMenu(menu))return res.status(404).json({message:'This module has been retired.'});
 
         if (!await canManageMenu(user, menu)) {
             await editContentFolder(user, menu, req.body);
@@ -587,6 +590,7 @@ router.put('/update/:id', async (req, res) => {
         const finalType = menu_type || menu.menu_type;
         const finalIcon = isFlowchart(menu)?'flowchart':(menu_icon || menu.menu_icon);
         const finalUrl = isFlowchart(menu)?MARKER:(target_url === undefined ? menu.target_url : (target_url || null));
+        if(isRetiredTarget(finalUrl))return res.status(400).json({message:'This module has been retired.'});
         if(!isFlowchart(menu)&&finalType==='module'&&finalUrl===MARKER)return res.status(400).json({message:'Use Add Flowchart.'});
 
         if (!['module', 'link', 'folder'].includes(finalType)) {
@@ -703,6 +707,7 @@ router.delete('/delete/:id', async (req, res) => {
             });
         }
 
+        if(isRetiredFormMenu(rows[0]))return res.status(409).json({message:'Run the legacy module cleanup migration first.'});
         if (!await canManageMenu(user, rows[0])) {
             await deleteContentFolder(user, rows[0]);
             return res.json({ success: true, message: 'Folder berjaya dipadam.' });

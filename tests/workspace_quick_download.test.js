@@ -10,9 +10,10 @@ vm.runInContext(source.slice(source.indexOf('  function escapeWorkspaceHtml('),s
 const folder={id:1,entry_type:'folder',display_name:'Folder'};
 const file={id:1,entry_type:'file',display_name:'Report "&<>.pdf'};
 const note={id:2,entry_type:'note',display_name:'Note'};
+const chart={id:2,entry_type:'flowchart',display_name:'Flowchart'};
 
-test('Quick download markup provides one accessible action per file/folder; notes reserve space but do not get a new action',()=>{
-  for(const entry of [folder,file]){
+test('Quick download markup provides one accessible action per file/folder/flowchart; notes reserve space but do not get a new action',()=>{
+  for(const entry of [folder,file,chart]){
     const markup=ctx.workspaceQuickDownloadMarkup(entry);
     assert.match(markup,/class="workspace-quick-download" title="Download" aria-label="Download /);
     assert.match(markup,/draggable="false" hidden/);
@@ -20,7 +21,7 @@ test('Quick download markup provides one accessible action per file/folder; note
   }
   assert.match(ctx.workspaceQuickDownloadMarkup(file),/Report &quot;&amp;&lt;&gt;\.pdf/);
   assert.doesNotMatch(ctx.workspaceQuickDownloadMarkup(note),/<button/);
-  assert.equal((source.match(/\$\{workspaceQuickDownloadMarkup\(entry\)\}/g)||[]).length,2);
+  assert.equal((source.match(/\$\{workspaceQuickDownloadMarkup\(entry\)\}/g)||[]).length,3);
 });
 
 test('Quick action is hidden on lost read access, disabled during deletion or another folder ZIP, and re-enabled on recovery',()=>{
@@ -30,6 +31,7 @@ test('Quick action is hidden on lost read access, disabled during deletion or an
   function state(entry,archive=false,deleting=false){ctx.syncWorkspaceQuickDownload(row,entry,canRead,archive,deleting);return [button.hidden,button.disabled];}
   assert.deepEqual(state(folder),[false,false]);
   assert.deepEqual(state(folder,true),[false,true]);
+  assert.deepEqual(state(chart,true),[false,true]);
   assert.deepEqual(state(file,true),[false,false]);
   assert.deepEqual(state(file,false,true),[false,true]);
   readable=false;assert.deepEqual(state(folder),[true,true]);
@@ -80,6 +82,6 @@ test('Workspace-only fluid width, responsive padding, fixed action slot, hover/k
   assert.match(css,/\.workspace-quick-download\{[^}]*opacity:0;pointer-events:none/);
   assert.match(css,/\.workspace-entry-row:hover \.workspace-quick-download,\.workspace-quick-download:focus-visible\{opacity:1;pointer-events:auto\}/);
   assert.match(css,/@media\(hover:none\),\(pointer:coarse\)\{[\s\S]*?\.workspace-quick-download\{[^}]*opacity:1;pointer-events:auto/);
-  assert.match(html,/css\/dashboard_v2\.css\?v=workspace-flowchart-1\.2/);
-  assert.match(html,/js\/dashboard\.js\?v=flowchart-1\.2/);
+  assert.match(html,/css\/dashboard_v2\.css\?v=workspace-flowchart-1\.3/);
+  assert.match(html,/js\/dashboard\.js\?v=workspace-cleanup-1\.0/);
 });

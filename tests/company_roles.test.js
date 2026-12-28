@@ -26,7 +26,7 @@ async function withServer(t,app){
   t.after(()=>{server.closeAllConnections();return new Promise(r=>server.close(r));});
   return (id,path,method='GET',body)=>fetch('http://127.0.0.1:'+server.address().port+path,{method,headers:{'x-id':String(id),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
 }
-test('HTTP authorization: no access, view, delegated manage, admin restricted; PDF protected',async t=>{
+test('HTTP authorization: Planning view, delegated manage, retired modules excluded',async t=>{
   const db={query:async(sql,args)=>{
     if(sql.includes('luqtech_company_primary'))return [[{user_id:1}]];
     if(sql.includes('luqtech_module_permissions')){
@@ -35,16 +35,14 @@ test('HTTP authorization: no access, view, delegated manage, admin restricted; P
     throw Error(sql);
   }};
   const app=express();app.use((req,res,next)=>{req.user=members.find(m=>m.id===Number(req.get('x-id')));next()});
-  const g=createModuleGuard(db);app.use('/pdf',g.procedure,(_req,res)=>res.sendStatus(200));app.use('/api',g.api);app.use('/api',(_req,res)=>res.sendStatus(200));
+  const g=createModuleGuard(db);app.use('/api',g.api);app.use('/api',(_req,res)=>res.sendStatus(200));
   const req=await withServer(t,app);
   for(const path of ['/api/planning-tasks','/api/planning-projects','/api/planning-calendars/5','/api/planning-dependencies','/api/planning-columns','/api/planning-task-values/9']){
     assert.equal((await req(2,path)).status,200);assert.equal((await req(2,path,'POST')).status,403);assert.equal((await req(3,path,'POST')).status,200);
   }
-  assert.equal((await req(3,'/api/forms/detail/1')).status,200);
-  assert.equal((await req(3,'/api/forms/submit','POST')).status,403);
-  assert.equal((await req(2,'/api/procedures/list')).status,403);
-  assert.equal((await req(3,'/pdf/doc.pdf')).status,403);
-  assert.equal((await req(1,'/pdf/doc.pdf')).status,200);
+  assert.equal(classify('/forms/detail/1'),null);
+  assert.equal(classify('/procedures/list'),null);
+  assert.deepEqual(await roles.permissions(db,members[2]),{planning:'manage'});
   assert.equal((await req(99,'/api/planning-tasks')).status,403);
   assert.equal(classify('/BILLING/status'),null);
 });
@@ -80,7 +78,8 @@ test('transfer requires current primary, correct password, target acceptance, sa
   assert.equal((await req(3,path+'/accept','POST',{password:'test-pass'})).status,200);
   assert.equal(primary.get(1),3);assert.equal(users[0].is_admin,1);assert.equal(users[2].is_admin,1);
   assert.equal((await req(1,path,'POST',{user_id:2,password:'test-pass'})).status,403);
-  const permissions={planning:'none',procedure:'view',forms:'manage'};
+  const permissions={planning:'none'};
+  assert.equal((await req(3,'/api/company-roles/permissions','PUT',{user_id:1,permissions:{planning:'view',forms:'manage'}})).status,400);
   assert.equal((await req(1,'/api/company-roles/permissions','PUT',{user_id:3,permissions})).status,403);
   assert.equal((await req(3,'/api/company-roles/permissions','PUT',{user_id:1,permissions})).status,200);
   assert.deepEqual(grants.get(1),permissions);
