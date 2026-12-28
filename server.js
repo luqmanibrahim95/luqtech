@@ -84,6 +84,7 @@ app.use('/api/planning-projects', planningProjectRoutes);
 app.use('/api/planning-calendars', planningCalendarRoutes);
 app.use('/api/sidebar', sidebarRoutes);
 app.use('/api/workspace', workspaceRoutes);
+app.use('/api/flowcharts', require('./routes/flowchart').createFlowchartRouter(pool));
 
 // Do not disclose stack traces or database error details to browsers.
 app.use((err,req,res,next)=>{

@@ -163,15 +163,16 @@ test('The shared editor uses the folder name in its heading and preserves other 
   const subtitle={},customTitle={};
   const context={customTitle,document:{getElementById(id){assert.equal(id,'customMenuSubtitle');return subtitle;}}};
   vm.createContext(context);
-  for(const [menu,parentFolder,expected,hidden] of [
+  for(const [menu,parentFolder,expected,hidden,flowchart=false] of [
     [{menu_type:'folder',menu_name:'RMU & Cable'},null,'RMU & Cable Properties',true],
     [{menu_type:'folder',menu_name:'<Folder>'},null,'<Folder> Properties',true],
     [{menu_type:'link',menu_name:'Link'},null,'Link Settings',false],
     [{menu_type:'module',menu_name:'Module'},null,'Menu Settings',false],
     [null,{menu_name:'Drawing'},'New Folder',false],
-    [null,null,'Add Custom Menu',false]
+    [null,null,'Add Custom Menu',false],
+    [null,null,'Add Flowchart',false,true]
   ]){
-    Object.assign(context,{menu,parentFolder});
+    Object.assign(context,{menu,parentFolder,flowchart});
     vm.runInContext('{'+heading+'}',context);
     assert.equal(customTitle.textContent,expected);
     assert.equal(subtitle.hidden,hidden);

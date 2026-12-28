@@ -27,7 +27,13 @@ test('folder moves preserve identity, contents and policies, enforce access and 
         {...base,id:17,menu_name:'Link',menu_type:'link'},
         {...base,id:18,menu_name:'Other admin child',parent_id:7,manage_mode:'selected',manage_targets:'[3]'},
         {...base,id:19,menu_name:'Broken',parent_id:999},
-        {...base,id:20,menu_name:'Hidden',access_visibility:'hidden'}
+        {...base,id:20,menu_name:'Hidden',access_visibility:'hidden'},
+        {...base,id:21,menu_name:'Flowchart',menu_type:'module',target_url:'/flowchart.html'},
+        {...base,id:22,menu_name:'Inherited flowchart',menu_type:'module',target_url:'/flowchart.html',parent_id:10,permission_mode:'inherit'},
+        {...base,id:23,menu_name:'Other module',menu_type:'module',target_url:'/some-module.html'},
+        {...base,id:24,menu_name:'Personal chart',menu_type:'module',target_url:'/flowchart.html',menu_scope:'personal',company_id:null,user_id:1},
+        {...base,id:25,menu_name:'Foreign chart',menu_type:'module',target_url:'/flowchart.html',company_id:6,parent_id:5},
+        {...base,id:26,menu_name:'Hidden chart',menu_type:'module',target_url:'/flowchart.html',parent_id:5,access_visibility:'hidden'}
     ];
     const items = [{id:101,menu_id:7,item_name:'Certificate.pdf'}, {id:102,menu_id:8,item_name:'Old.pdf'}];
     const originalItems=structuredClone(items), beforeChild={...rows.find(m=>m.id===8)};
@@ -53,6 +59,9 @@ test('folder moves preserve identity, contents and policies, enforce access and 
                 const [scope,parent,owner]=args;
                 return [[{next_order:Math.max(0,...rows.filter(m=>m.menu_scope===scope&&m.parent_id===parent&&(scope==='company'?m.company_id:m.user_id)===owner).map(m=>m.sort_order))+1}]];
             }
+            if(sql.includes('FROM org_chart'))return [[]];
+            if(sql.includes('FROM workspace_items WHERE menu_id'))return [items.filter(i=>i.menu_id===args[0])];
+            if(sql.includes("WHERE parent_id = ? AND menu_type = 'folder'"))return [rows.filter(m=>m.parent_id===args[0]&&m.menu_type==='folder'&&m.is_active===1)];
             if(sql.includes('FROM sidebar_menus WHERE id = ?'))return [[find(args[0])].filter(Boolean)];
             if(sql.includes('FROM sidebar_menus WHERE menu_scope = ?')&&sql.includes('FOR UPDATE')){
                 assert.ok(transaction);
@@ -81,6 +90,7 @@ test('folder moves preserve identity, contents and policies, enforce access and 
     app.use(express.json(),(req,res,next)=>{req.user=users.find(u=>String(u.id)===req.get('x-test-user'));next()});
     app.use('/api',createAccessMiddleware({pool:db,enabled:true,providerMode:'sandbox',clock:()=>now}).guard);
     app.use('/api/sidebar',require('../routes/sidebar'));
+    app.use('/api/workspace',require('../routes/workspace'));
     const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
     t.after(()=>{server.closeAllConnections();return new Promise(r=>server.close(r));});
     async function move(actor,id,body,status){
@@ -133,5 +143,42 @@ test('folder moves preserve identity, contents and policies, enforce access and 
     mode='canceled';await move(1,7,confirm(null,5),402);mode='active';
     assert.deepEqual(items,originalItems);
     assert.equal(find(7).parent_id,5);
+    // Flowcharts are existing sidebar records; no diagram write or recreation is permitted.
+    const originalChart={...find(21)};
+    await move(1,21,{parent_id:5,confirm_move:true},400);
+    await move(1,21,{parent_id:5,expected_parent_id:null},409);
+    await move(1,21,confirm(5,null),200);
+    assert.deepEqual(find(21),{...originalChart,parent_id:5,sort_order:find(21).sort_order});
+    const list=async(actor,id)=>{
+        const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/workspace/'+id,{headers:{'x-test-user':String(actor)}});
+        assert.equal(response.status,200);return response.json();
+    };
+    const contents=await list(1,5);
+    assert.deepEqual(contents.flowcharts.map(m=>m.id),[21]);
+    assert.equal(contents.flowcharts[0].can_manage,true);
+    assert.equal((await list(2,5)).flowcharts[0].can_manage,false);
+    assert.ok(!Object.hasOwn(contents.flowcharts[0],'diagram_json'));
+    await move(1,21,confirm(9,null),409);
+    await move(1,21,confirm(12,5),403);
+    await move(1,21,confirm(13,5),403);
+    await move(1,21,confirm(22,5),403);
+    await move(2,21,confirm(null,5),403);
+    await move(4,21,confirm(null,5),403);
+    await move(1,23,confirm(5,null),400);
+    mode='canceled';await move(1,21,confirm(null,5),402);mode='active';
+    await move(1,21,confirm(9,5),200);
+    assert.equal((await list(1,5)).flowcharts.length,0);
+    assert.equal((await list(1,9)).flowcharts[0].id,21);
+    await move(1,21,confirm(null,9),200);
+    assert.equal(find(21).parent_id,null);
+    assert.ok(audits.some(a=>a[3]==='workspace_flowchart_moved'&&JSON.parse(a[4]).flowchart_id===21));
+    await move(3,22,confirm(null,10),403);
+    await move(1,22,confirm(null,10),200);
+    assert.deepEqual([find(22).permission_mode,find(22).access_visibility,find(22).access_targets,find(22).manage_mode,find(22).manage_targets],['custom','members','[2]','selected','[1,2]']);
+    await move(1,24,confirm(13,null),200);
+    await move(1,24,confirm(5,13),403);
+    await move(2,24,confirm(null,13),403);
+    await move(1,24,confirm(null,13),200);
+    assert.deepEqual(items,originalItems);
     assert.ok(commits>=5&&rollbacks>0);
 });

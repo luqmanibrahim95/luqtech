@@ -6,6 +6,7 @@ const multer = require('multer');
 const router = express.Router();
 const pool = require('../db/db');
 const access = require('./workspace_access');
+const {isFlowchart} = require('../utils/flowchart');
 
 const STORAGE_DIR = path.join(__dirname, '..', 'storage', 'workspace');
 fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -89,7 +90,16 @@ router.get('/:menuId', async (req, res) => {
       `SELECT id, item_type, item_name, mime_type, file_size, created_at, updated_at
        FROM workspace_items WHERE menu_id = ? ORDER BY item_type, item_name`, [menuId]
     );
-    res.json({ success: true, folder, folders: visibleFolders, items, can_manage:await access.contentManageable(pool,user,menuId) });
+    // Use the same ownership tree and effective visibility as the sidebar.
+    // Diagram contents are never included in this folder listing.
+    const ctx = await access.context(pool,user);
+    const tree = await access.menus(pool,user);
+    const map = new Map(tree.map(m=>[String(m.id),m]));
+    const flowcharts = tree.filter(m=>isFlowchart(m)&&String(m.parent_id)===String(menuId)&&access.treeVisible(ctx,m,map))
+      .map(m=>({id:m.id,menu_name:m.menu_name,menu_icon:m.menu_icon,menu_scope:m.menu_scope,
+        parent_id:m.parent_id,menu_type:m.menu_type,target_url:m.target_url,updated_at:m.updated_at,
+        can_manage:access.treeManage(user,m,map)}));
+    res.json({ success: true, folder, folders: visibleFolders, flowcharts, items, can_manage:await access.contentManageable(pool,user,menuId) });
   } catch (err) { return safeError(res, err, 'Gagal memuatkan kandungan Workspace.'); }
 });
 

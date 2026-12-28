@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flowchart Designer | Luqtech</title>
+<link rel="stylesheet" href="/css/flowchart.css?v=1.1">
+<link rel="stylesheet" href="/css/session.css?v=1">
+</head>
+<body>
+<header class="fc-header"><a href="/dashboard.html" class="fc-back">← Workspace</a><div class="fc-brand">LUQTECH <span>Flowchart Designer</span></div><div id="fc-status" role="status" aria-live="polite">Loading…</div></header>
+<main id="fc-app" aria-busy="true">
+ <section class="fc-titlebar"><div><h1 id="fc-name">Flowchart</h1><p id="fc-access"></p></div><div class="fc-tools">
+ <button data-act="undo" data-edit>↶ Undo</button><button data-act="redo" data-edit>↷ Redo</button><button data-act="copy" data-edit>Copy</button><button data-act="paste" data-edit>Paste</button><button data-act="delete" data-edit>Delete</button>
+ <button data-act="preview">Preview</button><button data-act="svg">SVG</button><button data-act="png">PNG</button><button data-act="print">Print / PDF</button><button class="fc-primary" data-act="save" data-edit>Save</button></div></section>
+ <section class="fc-workbench" id="fc-workbench">
+  <aside class="fc-palette"><h2>Shapes</h2><p>Drag or click to add</p><div id="fc-shapes"></div><hr><button data-act="connect" data-edit>Connect shapes</button><p>Choose a start and end port. Move a shape and its arrows follow.</p><button data-act="pan">Pan canvas</button><label class="fc-check"><input id="fc-snap" type="checkbox" checked> Snap to grid</label><button data-act="fit">Fit diagram</button><p class="fc-mouse-help"><strong>Mouse controls</strong><br>Ctrl + wheel: Zoom<br>Middle drag: Pan<br>Double middle click: Fit</p></aside>
+  <section class="fc-drawing"><div id="fc-scroll" tabindex="0" aria-label="Flowchart drawing canvas"><div id="fc-surface"><svg id="fc-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Editable flowchart"></svg></div></div>
+   <div class="fc-footer"><span id="fc-hint">Select a shape or drag one into the canvas.</span><div class="fc-zoom"><button data-act="minus" aria-label="Zoom out">−</button><output id="fc-zoom">100%</output><button data-act="plus" aria-label="Zoom in">+</button></div></div></section>
+  <aside class="fc-properties"><h2>Properties</h2><div id="fc-props">Select a shape or connector.</div></aside>
+ </section>
+</main>
+<div id="fc-print" aria-hidden="true"></div>
+<dialog id="fc-print-dialog"><form method="dialog"><h2>Print / Save as PDF</h2><p>Use your browser's print dialog to save as PDF.</p><label>Document style<select id="fc-print-style"><option value="standard">Standard diagram</option><option value="controlled">Controlled document</option></select></label><div id="fc-print-meta" hidden><label>Company name<input id="fc-company" maxlength="100"></label><label>Document no.<input id="fc-docno" maxlength="50"></label><label>Revision<input id="fc-rev" maxlength="30"></label><label>Prepared by<input id="fc-prepared" maxlength="100"></label><label>Reviewed by<input id="fc-reviewed" maxlength="100"></label><label>Approved by<input id="fc-approved" maxlength="100"></label></div><div class="fc-tools"><button value="cancel">Cancel</button><button value="print" class="fc-primary">Continue</button></div></form></dialog>
+<script src="/js/session_monitor.js?v=1"></script>
+<script src="/js/flowchart_geometry.js?v=1.1"></script>
+<script src="/js/flowchart.js?v=1.2.1"></script>
+</body></html>

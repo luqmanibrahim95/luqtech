@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../db/db');
 const access = require('./workspace_access');
+const {MARKER,isFlowchart}=require('../utils/flowchart');
 const roles = require('../utils/company_roles');
 const {lockCompany}=require('../utils/billing_admins');
 async function lockCompanyActor(c,user){
@@ -147,7 +148,8 @@ router.post('/add', async (req, res) => {
             return res.status(403).json({ success: false, message: 'Company membership required.' });
         }
 
-        const finalType = menu_type || 'module';
+        const creatingFlowchart=menu_type==='flowchart';
+        const finalType = creatingFlowchart?'module':(menu_type || 'module');
         const parentId = parent_id == null || parent_id === '' ? null : Number(parent_id);
 
         if (!['module', 'link', 'folder'].includes(finalType)) {
@@ -161,7 +163,8 @@ router.post('/add', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Folder induk tidak sah.' });
         }
 
-        const finalUrl = target_url || null;
+        const finalUrl = creatingFlowchart?MARKER:(target_url || null);
+        if(!creatingFlowchart&&finalType==='module'&&finalUrl===MARKER)return res.status(400).json({success:false,message:'Use Add Flowchart.'});
         if (finalType === 'link' && !finalUrl) {
             return res.status(400).json({ success: false, message: 'Sila masukkan URL untuk menu Link.' });
         }
@@ -182,7 +185,8 @@ router.post('/add', async (req, res) => {
         await c.beginTransaction();
         // Recheck current membership and permission inside the company transaction.
         // Content managers may add inherited folders, never configure company menus.
-        const actor=menu_scope==='company'?await lockCompanyActor(c,user):user;
+        const actor=menu_scope==='company'?await lockCompanyActor(c,user):creatingFlowchart?(await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]))[0][0]:user;
+        if(creatingFlowchart&&!roles.eligible(actor))throw roles.error(403,'Current account access required.');
         const delegated=menu_scope==='company'&&!roles.admin(actor);
         if(delegated&&(parentId===null||finalType!=='folder')) {
             throw roles.error(403,'Only administrators may create root company menus or company links/modules.');
@@ -246,13 +250,14 @@ router.post('/add', async (req, res) => {
                 parentId,
                 menu_scope,
                 menu_name.trim(),
-                menu_icon || 'folder',
+                creatingFlowchart?'flowchart':(menu_icon || 'folder'),
                 finalType,
                 finalUrl,
                 orderRows[0].next_order, ...cfg, ...mg, permissionMode
             ]
         );
 
+        if(creatingFlowchart)await c.query('INSERT INTO workspace_flowcharts (menu_id,diagram_json,revision) VALUES (?,?,0)',[insert.insertId,JSON.stringify({version:1,nodes:[],edges:[]})]);
         if(menu_scope==='company')await roles.audit(c,user.company_id,user.id,null,'workspace_permissions_created',{folder_id:insert.insertId,permission_mode:permissionMode,visibility:cfg[0],viewers:cfg[1],manage_mode:mg[0],managers:mg[1]});
         await c.commit();
         createdMenuId=insert.insertId;
@@ -580,10 +585,9 @@ router.put('/update/:id', async (req, res) => {
         }
 
         const finalType = menu_type || menu.menu_type;
-        const finalIcon = menu_icon || menu.menu_icon;
-        const finalUrl = target_url === undefined
-            ? menu.target_url
-            : (target_url || null);
+        const finalIcon = isFlowchart(menu)?'flowchart':(menu_icon || menu.menu_icon);
+        const finalUrl = isFlowchart(menu)?MARKER:(target_url === undefined ? menu.target_url : (target_url || null));
+        if(!isFlowchart(menu)&&finalType==='module'&&finalUrl===MARKER)return res.status(400).json({message:'Use Add Flowchart.'});
 
         if (!['module', 'link', 'folder'].includes(finalType)) {
             return res.status(400).json({
@@ -605,6 +609,7 @@ router.put('/update/:id', async (req, res) => {
 
         const scope=req.body.menu_scope||menu.menu_scope;
         if(!['personal','company'].includes(scope)|| (scope==='company'&&(!isAdmin(user)||!user.company_id)))return res.status(403).json({message:'Ownership not permitted'});
+        if(isFlowchart(menu)&&scope!==menu.menu_scope)return res.status(409).json({message:'Direct flowchart ownership transfer is not supported.'});
         if(finalType!==menu.menu_type)return res.status(400).json({message:'Menu type cannot change'});
         const c=await pool.getConnection();try{await c.beginTransaction();
         if(scope==='company'||menu.menu_scope==='company')await lockCurrentAdmin(c,user);
@@ -725,10 +730,24 @@ router.delete('/delete/:id', async (req, res) => {
             });
         }
 
-        await pool.query(
-            `DELETE FROM sidebar_menus WHERE id = ?`,
-            [menuId]
-        );
+        if(isFlowchart(rows[0])){
+            const c=await pool.getConnection();
+            try{
+                await c.beginTransaction();
+                const actor=rows[0].menu_scope==='company'?await lockCompanyActor(c,user):
+                    (await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]))[0][0];
+                const [[locked]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[menuId]);
+                if(!roles.eligible(actor)||!isFlowchart(locked)||!await access.manageable(c,actor,menuId))throw roles.error(403,'Manage permission required.');
+                const [children]=await c.query('SELECT id FROM sidebar_menus WHERE parent_id=? LIMIT 1 FOR UPDATE',[menuId]);
+                const [items]=await c.query('SELECT id FROM workspace_items WHERE menu_id=? LIMIT 1 FOR UPDATE',[menuId]);
+                if(children.length||items.length)throw roles.error(409,'Flowchart menu is not empty.');
+                await c.query('DELETE FROM workspace_flowcharts WHERE menu_id=?',[menuId]);
+                await c.query('DELETE FROM sidebar_menus WHERE id=?',[menuId]);
+                await c.commit();
+            }catch(e){await c.rollback().catch(()=>{});throw e;}finally{c.release();}
+        }else{
+            await pool.query(`DELETE FROM sidebar_menus WHERE id = ?`,[menuId]);
+        }
 
         res.json({
             success: true,
@@ -771,7 +790,9 @@ router.put('/move/:id', async (req, res) => {
             ? parseParent(req.body.expected_parent_id) : undefined;
         const [[initial]] = await pool.query('SELECT * FROM sidebar_menus WHERE id = ? AND is_active = 1', [menuId]);
         if (!initial || Number(initial.is_active) !== 1) throw roles.error(404, 'Folder asal tidak dijumpai.');
-        if (initial.menu_type !== 'folder') throw roles.error(400, 'Hanya folder boleh dipindahkan.');
+        const chart = isFlowchart(initial);
+        if (initial.menu_type !== 'folder' && !chart) throw roles.error(400, 'Hanya folder atau flowchart boleh dipindahkan.');
+        if (chart && expectedParent === undefined) throw roles.error(400, 'Lokasi asal flowchart diperlukan.');
         const company = initial.menu_scope === 'company';
         if (company ? !isAdmin(user) || !roles.same(user.company_id, initial.company_id)
             : initial.menu_scope !== 'personal' || !roles.same(user.id, initial.user_id))
@@ -798,18 +819,18 @@ router.put('/move/:id', async (req, res) => {
         );
         const map = new Map(rows.map(m => [String(m.id), m]));
         const source = map.get(String(menuId));
-        if (!source || source.menu_type !== 'folder' || Number(source.is_active) !== 1 ||
+        if (!source || (chart ? !isFlowchart(source) : source.menu_type !== 'folder') || Number(source.is_active) !== 1 ||
             !access.treeManage(actor, source, map))
             throw roles.error(403, 'Tiada kebenaran memindahkan folder ini.');
 
         // All ancestors must exist, be active folders and belong to this tree.
-        function checkPath(folder, forbiddenId = null) {
+        function checkPath(folder, forbiddenId = null, allowChartLeaf = false) {
             const seen = new Set();
             for (let current = folder; current;) {
                 const key = String(current.id);
                 if (key === String(forbiddenId))
                     throw roles.error(400, 'Folder tidak boleh dipindahkan ke dalam dirinya sendiri atau subfoldernya.');
-                if (seen.has(key) || current.menu_type !== 'folder' || Number(current.is_active) !== 1)
+                if (seen.has(key) || (current.menu_type !== 'folder' && !(allowChartLeaf && current === folder && isFlowchart(current))) || Number(current.is_active) !== 1)
                     throw roles.error(409, 'Struktur folder sedia ada tidak sah.');
                 seen.add(key);
                 if (current.parent_id == null) return;
@@ -817,7 +838,9 @@ router.put('/move/:id', async (req, res) => {
                 if (!current) throw roles.error(409, 'Struktur folder sedia ada tidak sah.');
             }
         }
-        checkPath(source);
+        checkPath(source, null, chart);
+        if (chart && rows.some(m => String(m.parent_id) === String(menuId)))
+            throw roles.error(409, 'Flowchart tidak boleh mempunyai submenu.');
         const oldParent = source.parent_id == null ? null : Number(source.parent_id);
         if (expectedParent !== undefined && expectedParent !== oldParent)
             throw roles.error(409, 'Lokasi folder telah berubah. Muat semula dan cuba lagi.');
@@ -872,12 +895,12 @@ router.put('/move/:id', async (req, res) => {
                 [parentId, order.next_order, menuId, scope, ownerId]
             );
         }
-        if (company) await roles.audit(c, actor.company_id, actor.id, null, 'workspace_folder_moved', {
-            folder_id: menuId, previous_parent_id: oldParent, parent_id: parentId,
+        if (company) await roles.audit(c, actor.company_id, actor.id, null, chart ? 'workspace_flowchart_moved' : 'workspace_folder_moved', {
+            ...(chart ? { flowchart_id: menuId } : { folder_id: menuId }), previous_parent_id: oldParent, parent_id: parentId,
             previous_permission_mode: source.permission_mode || 'custom', permission_mode: next.permission_mode || 'custom'
         });
         await c.commit();
-        return res.json({ success: true, message: 'Folder berjaya dipindahkan.' });
+        return res.json({ success: true, message: chart ? 'Flowchart berjaya dipindahkan.' : 'Folder berjaya dipindahkan.' });
     } catch (err) {
         if (c) await c.rollback().catch(() => {});
         console.error('Sidebar MOVE Error:', err);

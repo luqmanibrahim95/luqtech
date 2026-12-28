@@ -259,13 +259,14 @@
       }
     });
   });
-  const canChooseMove=()=>Boolean(editingMenuId&&editingRecord?.menu_type==='folder'&&!editingContentOnly&&
+  const isFlowchartMenu=m=>m?.menu_type==='module'&&m.target_url==='/flowchart.html';
+  const canChooseMove=()=>Boolean(editingMenuId&&(editingRecord?.menu_type==='folder'||isFlowchartMenu(editingRecord))&&!editingContentOnly&&
     customScope.value===editingRecord.menu_scope);
   const parentValue=record=>record?.parent_id==null?'':String(record.parent_id);
   const movePending=()=>canChooseMove()&&customParent.value!==parentValue(editingRecord);
   function syncMoveControls(){
     document.getElementById('workspaceMoveHint').hidden=!canChooseMove();
-    if(customSaveButton)customSaveButton.textContent=movePending()?'Pindahkan Folder':editingMenuId?'Simpan Perubahan':'Simpan Menu';
+    if(customSaveButton)customSaveButton.textContent=movePending()?(isFlowchartMenu(editingRecord)?'Pindahkan Flowchart':'Pindahkan Folder'):editingMenuId?'Simpan Perubahan':'Simpan Menu';
   }
   function isDescendantOrSelf(menu,id){
     const map=new Map([...managedMenus,...customMenus].map(m=>[String(m.id),m]));
@@ -428,7 +429,7 @@
   }
   visibility.addEventListener('change', () => renderTargets());
   customScope.addEventListener('change', () => renderTargets());
-  async function showCustomModal(menu = null, onSave = null, initialTab = 'general', parentFolder = null) {
+  async function showCustomModal(menu = null, onSave = null, initialTab = 'general', parentFolder = null, flowchart = false) {
     const panel = mainContent;
     const opener=document.activeElement;
     if(!canWriteWorkspace())return;
@@ -462,18 +463,22 @@
     syncCreationScopes();
     customMessage.textContent = '';
     const editingFolder=menu?.menu_type==='folder';
-    customTitle.textContent = editingFolder ? `${menu.menu_name} Properties` : menu ? (menu.menu_type==='link'?'Link Settings':'Menu Settings') : parentFolder?'New Folder':'Add Custom Menu';
+    const editingFlowchart=menu?.menu_type==='module'&&menu.target_url==='/flowchart.html';
+    customTitle.textContent = editingFolder ? `${menu.menu_name} Properties` : menu ? (menu.menu_type==='link'?'Link Settings':'Menu Settings') : parentFolder?'New Folder':flowchart?'Add Flowchart':'Add Custom Menu';
     const subtitle=document.getElementById('customMenuSubtitle');
     subtitle.hidden=editingFolder;
-    subtitle.textContent=editingFolder?'':menu?menu.menu_name:parentFolder?'Create a subfolder in '+parentFolder.menu_name:'Create a folder or link in your workspace.';
+    subtitle.textContent=editingFolder?'':menu?menu.menu_name:parentFolder?'Create a subfolder in '+parentFolder.menu_name:flowchart?'Create a diagram in your workspace.':'Create a folder or link in your workspace.';
     if (customSaveButton) customSaveButton.textContent = menu ? 'Simpan Perubahan' : 'Simpan Menu';
 
     if (menu) {
       customForm.elements.menu_name.value = menu.menu_name || '';
-      customForm.elements.menu_type.value = menu.menu_type || 'folder';
+      customForm.elements.menu_type.value = editingFlowchart?'flowchart':(menu.menu_type || 'folder');
       customForm.elements.menu_icon.value = menu.menu_icon || 'folder';
       customForm.elements.menu_scope.value = menu.menu_scope || 'personal';
       if (customForm.elements.target_url) customForm.elements.target_url.value = menu.target_url || '';
+    } else if(flowchart) {
+      customType.value='flowchart';customForm.elements.menu_icon.value='flowchart';
+      customScope.value=isCompanyAdmin()?'company':'personal';
     } else if(parentFolder) {
       customScope.value=parentFolder.menu_scope;
       customType.value='folder';
@@ -518,6 +523,7 @@
     customType.disabled=Boolean(editingMenuId||delegated||creationParent);
     customScope.disabled=Boolean(creationParent||editingContentOnly);
     const isLink = customType.value === 'link';
+    if(customType.value==='flowchart')customForm.elements.menu_icon.value='flowchart';
     if (customUrlWrap) {
       customUrlWrap.hidden = !isLink;
       customUrlWrap.querySelector('input').disabled=!isLink;
@@ -601,15 +607,18 @@
 
   async function requestFolderMove(folder,destinationId,fromSettings=false){
     if(!canWriteWorkspace()||!folder)return false;
+    const chart=isFlowchartMenu(folder);
+    if(!chart&&folder.menu_type!=='folder')return false;
+    if(chart&&!fromSettings&&folder.can_manage!==true)throw Error('Flowchart move permission required.');
     if(parentValue(folder)===(destinationId==null?'':String(destinationId)))return false;
     const destination=destinationId==null?null:customMenus.find(m=>String(m.id)===String(destinationId));
-    if(destinationId!==null&&(!destination||destination.menu_scope!==folder.menu_scope||destination.can_manage!==true||
+    if(destinationId!==null&&(!destination||destination.menu_type!=='folder'||destination.menu_scope!==folder.menu_scope||destination.can_manage!==true||
       isDescendantOrSelf(destination,folder.id)))throw Error('Folder destinasi tidak sah atau tiada kebenaran.');
     const place=destination?getWorkspacePath(destination).map(m=>m.menu_name).join(' / '):'Workspace (Root Level)';
     const accessWarning=folder.menu_scope==='company'
-      ? '\n\nVisibility and management access may change for this folder and its subfolders. An inherited folder moved to root keeps its current inherited policy as custom permissions.' : '';
+      ? (chart?'\n\nVisibility and management access may change. An inherited flowchart moved to root keeps its current effective policy as custom permissions.':'\n\nVisibility and management access may change for this folder and its subfolders. An inherited folder moved to root keeps its current inherited policy as custom permissions.') : '';
     const settingsWarning=fromSettings?'\n\nOnly the location will be saved. Other unsaved settings will not be saved.':'';
-    if(!window.confirm('Pindahkan "'+folder.menu_name+'" ke '+place+'?\n\nAll existing files, notes and subfolders are retained.'+accessWarning+settingsWarning))return false;
+    if(!window.confirm('Pindahkan "'+folder.menu_name+'" ke '+place+'?\n\n'+(chart?'The existing diagram, ID and ownership are retained.':'All existing files, notes and subfolders are retained.')+accessWarning+settingsWarning))return false;
     const response=await fetch('/api/sidebar/move/'+Number(folder.id),{
       method:'PUT',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({parent_id:destinationId,expected_parent_id:folder.parent_id??null,confirm_move:true})
@@ -623,7 +632,7 @@
     await loadCustomMenus();
     if(destinationId!=null){
       const wrapper=document.querySelector('.custom-menu-item[data-menu-id="'+Number(destinationId)+'"]');
-      if(wrapper){wrapper.classList.add('is-open');wrapper.querySelector(':scope > .custom-menu-row .custom-menu-chevron-btn')?.setAttribute('aria-expanded','true');saveExpandedFolders();}
+      if(wrapper){for(let node=wrapper;node;node=node.parentElement?.closest('.custom-menu-item')){node.classList.add('is-open');node.querySelector(':scope > .custom-menu-row .custom-menu-chevron-btn')?.setAttribute('aria-expanded','true');}saveExpandedFolders();}
     }
     if(activeWorkspaceFolderId){
       if(customMenus.some(m=>String(m.id)===String(activeWorkspaceFolderId)))await loadWorkspaceFolder(activeWorkspaceFolderId);
@@ -632,19 +641,21 @@
   }
 
   async function performWorkspaceMove(payload, destinationFolderId) {
-    if (!payload || !destinationFolderId) return;
-    const destinationId = Number(destinationFolderId);
-    if (!Number.isSafeInteger(destinationId) || destinationId <= 0) return;
+    if (!payload || !canWriteWorkspace() || !['folder','flowchart','file','note'].includes(payload.type)) return;
+    const destinationId = destinationFolderId==null?null:Number(destinationFolderId);
+    if (destinationId===null ? !['folder','flowchart'].includes(payload.type) : (!Number.isSafeInteger(destinationId) || destinationId <= 0)) return;
     if (payload.type === 'folder' && Number(payload.id) === destinationId) {
       setWorkspaceStatus('Folder tidak boleh dipindahkan ke dalam dirinya sendiri.', true);
       return;
     }
     try {
-      if(payload.type==='folder'){
+      if(payload.type==='folder'||payload.type==='flowchart'){
         const folder=customMenus.find(m=>String(m.id)===String(payload.id));
+        if(!folder||(payload.type==='flowchart'?!isFlowchartMenu(folder):folder.menu_type!=='folder'))return;
+        if(payload.type==='flowchart'&&Object.hasOwn(payload,'expected_parent_id')&&parentValue(folder)!==parentValue({parent_id:payload.expected_parent_id}))throw Error('Lokasi flowchart telah berubah. Muat semula dan cuba lagi.');
         if(await requestFolderMove(folder,destinationId)){
           await refreshAfterFolderMove(destinationId);
-          setWorkspaceStatus('Folder berjaya dipindahkan.');
+          setWorkspaceStatus(payload.type==='flowchart'?'Flowchart berjaya dipindahkan.':'Folder berjaya dipindahkan.');
         }
         return;
       }
@@ -660,7 +671,17 @@
       setWorkspaceStatus(result.message || 'Item berjaya dipindahkan.');
     } catch (error) {
       setWorkspaceStatus(error.message || 'Gagal memindahkan item.', true);
+      if(payload.type==='flowchart'&&!document.getElementById('workspaceStatus'))window.alert(error.message);
     }
+  }
+
+  function openFlowchartMovePicker(menu,trigger){
+    const current=customMenus.find(m=>String(m.id)===String(menu.id)&&isFlowchartMenu(m));
+    if(!canWriteWorkspace()||current?.can_manage!==true)return;
+    closeFolderPicker();
+    const index=window.LuqtechFolderPicker.buildIndex(customMenus,{scope:current.menu_scope,excludeId:current.id});
+    activeFolderPicker=window.LuqtechFolderPicker.open({index,selected:parentValue(current),trigger,
+      onSelect(id){void performWorkspaceMove({type:'flowchart',id:current.id,expected_parent_id:current.parent_id??null},id===''?null:Number(id));}});
   }
 
   function attachWorkspaceDropTarget(element, folderId) {
@@ -668,7 +689,7 @@
     element.dataset.dropReady = 'true';
     element.addEventListener('dragover', event => {
       const types = Array.from(event.dataTransfer?.types || []);
-      if (!types.includes('application/x-luqtech-workspace-item')) return;
+      if (!types.includes('application/x-luqtech-workspace-item')||(folderId==null&&!['folder','flowchart'].includes(workspaceDragType))) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       element.classList.add('is-drop-target');
@@ -692,11 +713,11 @@
     preview.className = 'luqtech-drag-ghost';
     const icon = document.createElement('span');
     icon.className = 'luqtech-drag-ghost-icon';
-    icon.textContent = payload.type === 'folder' ? '📁' : (payload.type === 'note' ? '📝' : '📄');
+    icon.textContent = payload.type === 'folder' ? '📁' : (payload.type === 'flowchart' ? '⌘' : payload.type === 'note' ? '📝' : '📄');
     const label = document.createElement('span');
     label.className = 'luqtech-drag-ghost-label';
     label.textContent = element.querySelector('.nav-label, strong, .workspace-entry-name')?.textContent?.trim()
-      || (payload.type === 'folder' ? 'Folder' : payload.type === 'note' ? 'Note' : 'File');
+      || (payload.type === 'folder' ? 'Folder' : payload.type === 'flowchart' ? 'Flowchart' : payload.type === 'note' ? 'Note' : 'File');
     preview.append(icon, label);
     Object.assign(preview.style, {
       position: 'fixed', top: '0', left: '0', zIndex: '2147483647',
@@ -716,6 +737,7 @@
     return preview;
   }
 
+  let workspaceDragType=null;
   function attachWorkspaceDraggable(element, payload) {
     if (!element || element.dataset.dragReady === 'true') return;
     element.dataset.dragReady = 'true';
@@ -723,6 +745,7 @@
     let dragPreview = null;
     element.addEventListener('dragstart', event => {
       event.stopPropagation();
+      workspaceDragType=payload.type;
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('application/x-luqtech-workspace-item', JSON.stringify(payload));
       if (event.dataTransfer.setDragImage) {
@@ -733,10 +756,11 @@
       element.classList.add('is-dragging');
     });
     element.addEventListener('dragend', () => {
+      workspaceDragType=null;
       element.classList.remove('is-dragging');
       dragPreview?.remove();
       dragPreview = null;
-      document.querySelectorAll('.is-drop-target').forEach(node => node.classList.remove('is-drop-target'));
+      document.querySelectorAll('.is-drop-target,.is-flowchart-drop-target').forEach(node => node.classList.remove('is-drop-target','is-flowchart-drop-target'));
     });
   }
 
@@ -1358,6 +1382,7 @@
         openEntry(entry);return;
       }
       if(event.altKey)return;
+      if(entry.entry_type==='flowchart'){selection.clear();syncSelection();openButton?.focus({preventScroll:true});return;}
       selection.choose(key,{replace:true,range:event.shiftKey,add:event.ctrlKey||event.metaKey});
       syncSelection();
       openButton?.focus({preventScroll:true});
@@ -1426,6 +1451,7 @@
 
   function openWorkspaceEntry(entry){
     if(entry.entry_type==='folder')openWorkspaceRoute(entry.id);
+    else if(entry.entry_type==='flowchart')window.location.href='/flowchart.html?id='+encodeURIComponent(entry.id);
     else if(entry.entry_type==='note')openWorkspaceNote(entry.id);
     else if(entry.mime_type==='application/pdf')openWorkspacePdf(entry.id,entry.display_name);
     else if(isWorkspaceImage(entry.mime_type))openWorkspaceImage(entry.id,entry.display_name);
@@ -1707,6 +1733,7 @@
     const pathItems = getWorkspacePath(folder);
     const entries = [
       ...folders.map(child => ({ ...child, entry_type: 'folder', display_name: child.menu_name || '' })),
+      ...(data.flowcharts||[]).filter(isFlowchartMenu).map(child=>({...child,entry_type:'flowchart',display_name:child.menu_name||''})),
       ...items.map(item => ({ ...item, entry_type: item.item_type === 'note' ? 'note' : 'file', display_name: item.item_name || '' }))
     ];
 
@@ -1803,10 +1830,10 @@
     const quickFolder = createWorkspaceQuickFolderEditor({page,folder,entries,list,search,canManage,redraw:drawEntries});
 
     const current=()=>page.isConnected&&renderedFolderId===activeWorkspaceFolderId&&!setupMode();
-    const canSelect=entry=>current()&&canWriteWorkspace()&&Boolean(entry.entry_type==='folder'
+    const canSelect=entry=>entry.entry_type!=='flowchart'&&current()&&canWriteWorkspace()&&Boolean(entry.entry_type==='folder'
       ?customMenus.find(m=>Number(m.id)===Number(entry.id)&&m.menu_type==='folder'&&Number(m.parent_id)===renderedFolderId&&m.can_manage_content===true)
       :canManage&&workspaceWritableUploadFolder(renderedFolderId));
-    const canRead=entry=>current()&&Boolean(entry.entry_type==='folder'
+    const canRead=entry=>entry.entry_type!=='flowchart'&&current()&&Boolean(entry.entry_type==='folder'
       ?customMenus.find(m=>Number(m.id)===Number(entry.id)&&Number(m.parent_id)===renderedFolderId&&m.menu_type==='folder')
       :customMenus.find(m=>Number(m.id)===renderedFolderId&&m.menu_type==='folder'));
     const selection=createWorkspaceSelection(canSelect,canRead);
@@ -1833,6 +1860,7 @@
         const input=row.querySelector('.workspace-entry-select');
         if(input){input.checked=checked;input.disabled=!entry||!canRead(entry)||workspaceDeleteBusy; }
         syncWorkspaceQuickDownload(row,entry,canRead,Boolean(workspaceDownloadController),workspaceDeleteBusy);
+        if(entry?.entry_type==='flowchart'){const allowed=canWriteWorkspace()&&customMenus.some(m=>isFlowchartMenu(m)&&Number(m.id)===Number(entry.id)&&m.can_manage===true);row.draggable=allowed&&row.dataset.dragReady==='true';const move=row.querySelector('.workspace-flowchart-move');if(move)move.hidden=!allowed;}
       });
       selectAll.disabled=!eligible||workspaceDeleteBusy;
       selectedCount.hidden=!visual.length;selectedCount.textContent=visual.length+' selected'+(count?'':' (view)');
@@ -1881,6 +1909,13 @@
       if(event.target.closest?.('input:not(.workspace-entry-select),textarea,[contenteditable]'))return;
       const entry=entryFor(event.target);
       if(entry){
+        if(entry.entry_type==='flowchart'){
+          selection.clear();syncSelection();
+          const row=event.target.closest('[data-workspace-entry-key]');
+          const allowed=canWriteWorkspace()&&customMenus.some(m=>isFlowchartMenu(m)&&Number(m.id)===Number(entry.id)&&m.can_manage===true);
+          showWorkspaceEntryMenu(event,page,renderedFolderId,[['open','↗','Open',true],['move','↪','Move to…',allowed]],{open:()=>openWorkspaceEntry(entry),move:()=>openFlowchartMovePicker(entry,row.querySelector('.workspace-entry-open'))});
+          return;
+        }
         const key=workspaceEntryKey(entry),selected=selection.visualEntries();
         if(selection.has(key)&&selected.length>1){
           const writable=selection.entries().length===selected.length&&!workspaceDeleteBusy&&!workspaceUploadBusy&&!workspacePasteBusy;
@@ -1958,7 +1993,7 @@
       visible.sort((a, b) => {
         if (sortMode === 'name-desc') return b.display_name.localeCompare(a.display_name, 'ms');
         if (sortMode === 'type') {
-          const typeOrder = { folder: 0, file: 1, note: 2 };
+          const typeOrder = { folder: 0, file: 1, note: 2, flowchart: 3 };
           return typeOrder[a.entry_type] - typeOrder[b.entry_type] || a.display_name.localeCompare(b.display_name, 'ms');
         }
         if (sortMode === 'modified') {
@@ -2002,6 +2037,16 @@
               <span class="workspace-entry-chevron">›</span>
             </div>`;
         }
+        if(entry.entry_type==='flowchart'){
+          const movable=canWriteWorkspace()&&customMenus.some(m=>isFlowchartMenu(m)&&Number(m.id)===Number(entry.id)&&m.can_manage===true);
+          return `<div class="workspace-entry-row workspace-flowchart-entry" data-workspace-flowchart-row="${Number(entry.id)}" data-workspace-entry-key="${entryKey}">
+            <span class="workspace-flowchart-select-spacer" aria-hidden="true"></span>
+            <span class="workspace-entry-icon is-flowchart" aria-hidden="true">⌘</span>
+            <button type="button" class="workspace-entry-open" data-open-flowchart="${Number(entry.id)}"><strong>${escapeWorkspaceHtml(entry.display_name)}</strong><small>Flowchart</small></button>
+            <span class="workspace-entry-meta">Flowchart</span>
+            <button type="button" class="workspace-flowchart-move" aria-label="Move ${escapeWorkspaceHtml(entry.display_name)}" title="Move to…" ${movable?'':'hidden'}>↪</button>
+            <span class="workspace-entry-chevron">›</span></div>`;
+        }
         const isNote = entry.entry_type === 'note';
         const detail = isNote ? 'Nota' : `${escapeWorkspaceHtml(entry.mime_type || 'Fail')} · ${formatWorkspaceSize(entry.file_size)}`;
         return `
@@ -2024,6 +2069,14 @@
         if(menu?.can_manage)attachWorkspaceDraggable(row, { type: 'folder', id: folderId });
         if(menu?.can_manage_content||menu?.can_manage)attachWorkspaceDropTarget(row, folderId);
       });
+      list.querySelectorAll('[data-workspace-flowchart-row]').forEach(row=>{
+        const entry=entriesByKey.get('flowchart:'+row.dataset.workspaceFlowchartRow);
+        const menu=customMenus.find(m=>isFlowchartMenu(m)&&Number(m.id)===Number(entry.id));
+        const move=row.querySelector('.workspace-flowchart-move');
+        if(canWriteWorkspace()&&menu?.can_manage===true)attachWorkspaceDraggable(row,{type:'flowchart',id:Number(entry.id),expected_parent_id:entry.parent_id??null});
+        move.addEventListener('click',event=>{event.stopPropagation();openFlowchartMovePicker(entry,move);});
+        move.addEventListener('dblclick',event=>event.stopPropagation());
+      });
       list.querySelectorAll('[data-workspace-item-row]').forEach(row => {
         const itemId = Number(row.dataset.workspaceItemRow);
         const item = items.find(entry => Number(entry.id) === itemId);
@@ -2034,6 +2087,17 @@
 
     mainContent.querySelectorAll('[data-crumb-id]').forEach(button =>
       button.addEventListener('click', () => openWorkspaceRoute(button.dataset.crumbId)));
+    page.querySelectorAll('[data-crumb-id]').forEach(button=>{
+      if(customMenus.some(m=>Number(m.id)===Number(button.dataset.crumbId)&&m.can_manage===true))attachWorkspaceDropTarget(button,Number(button.dataset.crumbId));
+    });
+    attachWorkspaceDropTarget(page.querySelector('.workspace-address-root'),null);
+    const folderDrop=page.querySelector('.workspace-list-scroll');
+    const internalBlank=event=>workspaceDragType==='flowchart'&&current()&&canWriteWorkspace()&&canManage&&
+      !event.target.closest('.workspace-entry-row')&&Array.from(event.dataTransfer?.types||[]).includes('application/x-luqtech-workspace-item');
+    folderDrop.addEventListener('dragover',event=>{if(internalBlank(event)){event.preventDefault();event.dataTransfer.dropEffect='move';folderDrop.classList.add('is-flowchart-drop-target');}});
+    folderDrop.addEventListener('dragleave',event=>{if(!folderDrop.contains(event.relatedTarget))folderDrop.classList.remove('is-flowchart-drop-target');});
+    folderDrop.addEventListener('drop',event=>{folderDrop.classList.remove('is-flowchart-drop-target');if(!internalBlank(event))return;const payload=readWorkspaceDrag(event);if(payload?.type==='flowchart'){event.preventDefault();event.stopPropagation();void performWorkspaceMove(payload,renderedFolderId);}});
+
     navBack.addEventListener('click',()=>{if(current()&&workspaceHistoryDestination(-1))history.back();});
     navForward.addEventListener('click',()=>{if(current()&&workspaceHistoryDestination(1))history.forward();});
     navUp.addEventListener('click',()=>{if(current()&&visibleFolder(parentId))openWorkspaceRoute(parentId);});
@@ -2831,7 +2895,7 @@
       (menu.parent_id == null ? null : Number(menu.parent_id)) === parentId
     );
     const iconFor = menu => ({
-      folder: '📁', link: '↗', module: '▤', briefcase: '💼',
+      folder: '📁', link: '↗', module: '▤', flowchart: '⌘', briefcase: '💼',
       'file-text': '📄', wrench: '🔧', globe: '🌐', book: '📚', layers: '▤'
     })[menu.menu_icon] || (menu.menu_type === 'folder' ? '📁' : '↗');
 
@@ -2840,6 +2904,7 @@
         const wrapper = document.createElement('div');
         wrapper.className = 'custom-menu-item';
         wrapper.dataset.menuId = String(menu.id);
+        if(isFlowchartMenu(menu)&&canWriteWorkspace()&&menu.can_manage===true)attachWorkspaceDraggable(wrapper,{type:'flowchart',id:Number(menu.id),expected_parent_id:menu.parent_id??null});
         if (menu.menu_type === 'folder') {
           if(menu.can_manage)attachWorkspaceDraggable(wrapper, { type: 'folder', id: Number(menu.id) });
           if(menu.can_manage_content||menu.can_manage)attachWorkspaceDropTarget(wrapper, Number(menu.id));
@@ -2888,6 +2953,7 @@
         } else {
           button.addEventListener('click', () => {
             if (!menu.target_url) return;
+            if(menu.menu_type==='module'&&menu.target_url==='/flowchart.html'){window.location.href='/flowchart.html?id='+encodeURIComponent(menu.id);return;}
             if (/^https?:\/\//i.test(menu.target_url)) window.open(menu.target_url, '_blank', 'noopener,noreferrer');
             else window.location.href = menu.target_url;
           });
@@ -2949,7 +3015,13 @@
           if (willOpen) positionSidebarDropdown(more, dropdown);
         });
         dropdown.addEventListener('click', event => event.stopPropagation());
-        dropdown.append(edit, remove);
+        dropdown.append(edit);
+        if(isFlowchartMenu(menu)&&menu.can_manage===true){
+          const move=document.createElement('button');move.type='button';move.className='custom-menu-item-option';move.textContent='↪  Move to…';
+          move.addEventListener('click',event=>{event.stopPropagation();dropdown.hidden=true;more.setAttribute('aria-expanded','false');openFlowchartMovePicker(menu,more);});
+          dropdown.append(move);
+        }
+        dropdown.append(remove);
         actions.append(more, dropdown);
         if(canWriteWorkspace()&&(menu.can_manage||canEditContentFolder(menu))) row.appendChild(actions);
         wrapper.appendChild(row);
@@ -2975,6 +3047,7 @@
         ?.setAttribute('aria-expanded', 'true');
     });
 
+    if(heading){heading.title='Drop a folder or flowchart here to move to Workspace root';attachWorkspaceDropTarget(heading,null);}
     if (host.dataset.rootDropReady !== 'true') {
       host.dataset.rootDropReady = 'true';
       host.addEventListener('dragover', event => {
@@ -2985,20 +3058,12 @@
       });
       host.addEventListener('drop', async event => {
         const payload = readWorkspaceDrag(event);
-        if (!payload || payload.type !== 'folder') return;
+        if (!payload || !['folder','flowchart'].includes(payload.type)) return;
         // Only treat a drop on the empty/root area as moving the folder to the sidebar root.
         if (event.target.closest('.custom-menu-item')) return;
         event.preventDefault();
         event.stopPropagation();
-        try {
-          const folder=customMenus.find(m=>String(m.id)===String(payload.id));
-          if(await requestFolderMove(folder,null)){
-            await refreshAfterFolderMove(null);
-            setWorkspaceStatus('Folder berjaya dipindahkan.');
-          }
-        } catch (error) {
-          setWorkspaceStatus(error.message || 'Gagal memindahkan folder.', true);
-        }
+        await performWorkspaceMove(payload,null);
       });
     }
   }
@@ -3157,6 +3222,10 @@
       panel.append(head,stats,controls,count,list,foot);overlay.append(panel);document.body.append(overlay);document.addEventListener('keydown',key);render();search.focus();
     } catch(e){alert(e.message);}
   });
+  document.getElementById('addFlowchartBtn')?.addEventListener('click', () => {
+    closeCustomMenuDropdown();
+    showCustomModal(null,null,'general',null,true);
+  });
   document.getElementById('addCustomMenuBtn')?.addEventListener('click', () => {
     closeCustomMenuDropdown();
     showCustomModal();
@@ -3209,7 +3278,7 @@
       const dialog=document.createElement('dialog');dialog.className='workspace-transfer-dialog';
       const heading=document.createElement('h2');heading.textContent=transfer?'Transfer Ownership':'Change Folder Permissions';
       const detail=document.createElement('p');detail.textContent=old.menu_name+' · '+old.menu_scope+' → '+payload.menu_scope+' · '+(payload.permission_mode==='inherit'?'Inherit parent permissions':payload.access_visibility);
-      const warning=document.createElement('p');warning.textContent=transfer&&payload.menu_scope==='company'?'All files, notes and subfolders will become company property. Existing files are retained. Hidden subfolders remain hidden. Other members may gain access according to visibility. Transfer back to Personal is restricted.':'This change may immediately grant or revoke access for other users and inherited subfolders. Switching to Custom uses the custom settings shown in this form. Existing files are retained.';
+      const warning=document.createElement('p');warning.textContent=transfer&&payload.menu_scope==='company'?'All files, notes, flowcharts and subfolders will become company property. Existing files are retained. Hidden subfolders remain hidden. Other members may gain access according to visibility. Transfer back to Personal is restricted.':'This change may immediately grant or revoke access for other users and inherited subfolders. Switching to Custom uses the custom settings shown in this form. Existing files are retained.';
       const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' I understand the implications of this change.'));
       const actions=document.createElement('div');actions.className='workspace-transfer-actions';
       const cancel=document.createElement('button'),ok=document.createElement('button');cancel.textContent='Cancel';ok.textContent=transfer?'Transfer Ownership':'Confirm Change';ok.disabled=true;check.onchange=()=>{ok.disabled=!check.checked;};
@@ -3252,7 +3321,7 @@
           if(editingRecord===record&&editingMenuId===savedMenuId)hideCustomModal();
           await refreshAfterFolderMove(destinationId);
           if(panel.isConnected&&onSave)onSave();
-          setWorkspaceStatus('Folder berjaya dipindahkan.');
+          setWorkspaceStatus(isFlowchartMenu(record)?'Flowchart berjaya dipindahkan.':'Folder berjaya dipindahkan.');
         }
       }catch(error){
         if(panel.isConnected)customMessage.textContent=error.message;
@@ -3324,6 +3393,9 @@
         if(transfer)payload.confirm_ownership_transfer=true;
       }
     }
+    const addingFlowchart=!isEditing&&payload.menu_type==='flowchart';
+    if(addingFlowchart&&customSaveButton.disabled)return;
+    if(addingFlowchart)customSaveButton.disabled=true;
     try {
       const response = await fetch(isEditing ? `/api/sidebar/update/${savedMenuId}` : '/api/sidebar/add', {
         method: isEditing ? 'PUT' : 'POST',
@@ -3343,8 +3415,11 @@
         if(Number(activeWorkspaceFolderId)===parentId)await loadWorkspaceFolder(parentId);
       }
       if(isEditing)await refreshWorkspaceAfterPropertiesSave(panel,savedWorkspacePage,savedWorkspaceFolderId);
+      if(addingFlowchart&&result.menu_id)window.location.href='/flowchart.html?id='+encodeURIComponent(result.menu_id);
     } catch (error) {
       customMessage.textContent = error.message;
+    } finally {
+      if(addingFlowchart)customSaveButton.disabled=false;
     }
   });
 

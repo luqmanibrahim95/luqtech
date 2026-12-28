@@ -1173,3 +1173,13 @@ body:has(#mainContent > .workspace-page) > .header #dropdownMenu{top:calc(100% +
   .workspace-image-navigation .workspace-btn{min-width:84px;padding-inline:8px}
   .workspace-image-position{min-width:48px}
 }
+
+/* Flowchart Workspace integration — distinct from file selection/actions. */
+.workspace-entry-icon.is-flowchart{background:#e8effa;color:#294b81;font-size:25px;font-weight:700}
+.workspace-flowchart-move{flex:0 0 36px;width:36px;height:36px;border:1px solid #d7e0ed;border-radius:8px;background:#fff;color:#294b81;font-size:20px;cursor:pointer}
+.workspace-flowchart-move:hover,.workspace-flowchart-move:focus-visible{background:#e7effd}
+.workspace-flowchart-move[hidden]{display:none}
+.workspace-flowchart-select-spacer{width:18px;flex:0 0 18px}
+@media(hover:hover) and (pointer:fine){.workspace-flowchart-select-spacer{display:none}}
+.custom-menu-heading.is-drop-target,.workspace-address-root.is-drop-target,.workspace-crumb.is-drop-target{outline:2px dashed #31558f;outline-offset:-2px;background:#eaf1ff;border-radius:6px}
+.workspace-list-scroll.is-flowchart-drop-target{outline:2px dashed #31558f;outline-offset:-2px;background:#f2f6ff}

@@ -15,6 +15,7 @@ const readPaths=[
   /^\/custom-fields\/(definitions|member\/(me|\d+))$/,
   /^\/org-chart(\/(get|company-members))?$/,
   /^\/sidebar(\/manage)?$/,
+  /^\/flowcharts\/\d+$/,
   /^\/workspace\/(\d+|(note|preview|download)\/\d+)$/
 ];
 function routeKey(req){
