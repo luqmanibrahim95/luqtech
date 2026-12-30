@@ -82,7 +82,7 @@ test('company folder creation, metadata editing and empty deletion delegate cont
         })];
       }
       if(sql.startsWith('UPDATE workspace_items SET menu_id = ?')){
-        const item=items.find(i=>i.id===args[3]);assert.ok(item);[item.menu_id,item.company_id,item.user_id]=args;return [{affectedRows:1}];
+        const item=items.find(i=>i.id===args[3]&&i.menu_id===args[4]);if(!item)return [{affectedRows:0}];[item.menu_id,item.company_id,item.user_id]=args;return [{affectedRows:1}];
       }
       if(sql.startsWith('DELETE FROM workspace_items WHERE id = ?')){
         const index=items.findIndex(i=>i.id===args[0]);assert.ok(index>=0);items.splice(index,1);return [{affectedRows:1}];
@@ -151,6 +151,11 @@ test('company folder creation, metadata editing and empty deletion delegate cont
   await expectStatus(await workspaceReq(2,'/items/901/move','PUT',{menu_id:child.id}),403);
   await expectStatus(await workspaceReq(2,'/items/900/move','PUT',{menu_id:child.id}),200);
   assert.equal(items.find(i=>i.id===900).menu_id,child.id);
+  await expectStatus(await workspaceReq(2,'/items/900/move','PUT',{menu_id:10,expected_menu_id:10}),409);
+  await expectStatus(await workspaceReq(2,'/items/900/move','PUT',{menu_id:10,expected_menu_id:true}),400);
+  assert.equal(items.find(i=>i.id===900).menu_id,child.id);
+  await expectStatus(await workspaceReq(2,'/items/900/move','PUT',{menu_id:10,expected_menu_id:child.id}),200);
+  assert.equal(items.find(i=>i.id===900).menu_id,10);
   await expectStatus(await workspaceReq(2,'/items/901','DELETE'),403);
   await expectStatus(await workspaceReq(2,'/items/900','DELETE'),200);
   assert.ok(items.some(i=>i.id===901));assert.ok(!items.some(i=>i.id===900));

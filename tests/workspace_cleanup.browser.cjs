@@ -45,7 +45,7 @@ const server=createServer((req,res)=>{
   assert.equal(await page.locator('[data-open-folder="2"]').count(),1);
   assert.equal(await page.locator('[data-workspace-flowchart-row="3"]').count(),1);
   await page.locator('#customMenuMoreBtn').click();assert.equal(await page.locator('#addFlowchartBtn').isVisible(),true);await page.locator('#customMenuMoreBtn').click();
-  await page.locator('#workspaceUploadBtn').click();assert.equal(await page.locator('#workspaceNewFolderBtn').isVisible(),true);assert.equal(await page.locator('[data-upload-choice="files"]').isVisible(),true);await page.locator('#workspaceUploadBtn').click();
+  await page.locator('#workspaceUploadBtn').click();assert.equal(await page.locator('#workspaceNewFolderBtn').isVisible(),true);await page.locator('#workspaceUploadChoiceBtn').hover();assert.equal(await page.locator('[data-upload-choice="files"]').isVisible(),true);await page.locator('#workspaceUploadBtn').click();
   await page.locator('[data-open-folder="2"]').dblclick();
   await page.getByText('Client procedure.pdf',{exact:true}).waitFor();
   for(const old of ['forms&form=13&tab=fill','procedure']){

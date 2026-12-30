@@ -222,3 +222,17 @@ test('Flowchart ZIP download includes visible diagrams only and verifies latest 
  await verifyPlanAccess(f.db,actor,plan);revision++;
  await assert.rejects(verifyPlanAccess(f.db,actor,plan),{status:409});
 });
+
+test('Sidebar root download uses normal ZIP permission and stale-location checks',async t=>{
+  const dir=await storage(t),f=fixture();
+  const body={entries:[entry(10,'folder','Origin')],self_folder:true};
+  const plan=await planDownload(f.db,actor,10,body,dir);
+  const files=unpack(await zip(plan));
+  assert.ok(files.has('Origin/Report.pdf'));
+  assert.ok(files.has('Origin/RMU/Drawing/Note.txt'));
+  assert.ok(![...files.keys()].some(n=>/SECRET|FOREIGN|INACTIVE/.test(n)));
+  await verifyPlanAccess(f.db,actor,plan);
+  await assert.rejects(planDownload(f.db,actor,11,{entries:[root],self_folder:true},dir),{status:404});
+  await assert.rejects(planDownload(f.db,actor,10,{...body,entries:[root]},dir),{status:400});
+  await assert.rejects(planDownload(f.db,actor,17,{entries:[entry(17,'folder','Foreign')],self_folder:true},dir),{status:404});
+});

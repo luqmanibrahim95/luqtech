@@ -4,6 +4,7 @@ const access=require('../routes/workspace_access');
 const roles=require('./company_roles');
 const {lockCompany}=require('./billing_admins');
 const path=require('node:path');
+const {createHash}=require('node:crypto');
 const fs=require('node:fs/promises');
 const fail=(status,message)=>{throw roles.error(status,message);};
 const validId=id=>Number.isSafeInteger(id)&&id>0;
@@ -14,10 +15,10 @@ const ownerMatches=(row,folder)=>folder.menu_scope==='company'
   :same(row.user_id,folder.user_id)&&row.company_id==null;
 const canManage=(actor,row,map)=>(row?.menu_type==='folder'||isFlowchart(row))&&Number(row.is_active)===1&&access.treeContentManage(actor,row,map);
 
-function planDeleteTree(actor,rows,originId,id,expectedName){
+function planDeleteTree(actor,rows,originId,id,expectedName,selfFolder=false){
   const map=new Map(rows.map(m=>[String(m.id),m]));
   const origin=map.get(String(originId)),root=map.get(String(id));
-  if(!root||!same(root.parent_id,originId)||root.menu_name!==expectedName)
+  if(!root||!(selfFolder?same(root.id,originId)&&root.parent_id==null:same(root.parent_id,originId))||root.menu_name!==expectedName)
     fail(409,'Folder changed or is no longer in this location. Refresh before retrying.');
   if(!origin||!access.treeVisible(actor,origin,map)||!canManage(actor,root,map))fail(403,'Manage permission required for this folder.');
   const children=new Map();
@@ -30,7 +31,7 @@ function planDeleteTree(actor,rows,originId,id,expectedName){
   for(let i=0;i<tree.length;i++){
     const row=tree[i],key=String(row.id);
     if(isRetiredFormMenu(row))fail(409,'Run the legacy module cleanup migration before deleting this folder.');
-    if(seen.has(key)||same(row.id,originId)||!canManage(actor,row,map)||
+    if(seen.has(key)||(!selfFolder&&same(row.id,originId))||!canManage(actor,row,map)||
        row.menu_scope!==origin.menu_scope||!ownerMatches(row,origin))
       fail(403,'Folder contains an inaccessible, inactive or non-folder entry. Nothing in this folder was deleted.');
     seen.add(key);
@@ -86,6 +87,8 @@ async function getItem(c,ctx,map,origin,id,expectedName,type){
 
 async function deleteEntry(pool,user,originId,body,storageDir){
   const {id,type,expected_name,confirm_delete}=body||{};
+  const selfFolder=body?.self_folder===true;
+  if(selfFolder&&(type!=='folder'||id!==originId))fail(400,'Invalid root folder selection.');
   if(!validId(id)||!['folder','file','note','flowchart'].includes(type)||typeof expected_name!=='string'||confirm_delete!==true)
     fail(400,'Invalid selection or deletion confirmation.');
   const result=await withOrigin(pool,user,originId,async(c,ctx,rows,map,origin)=>{
@@ -93,7 +96,7 @@ async function deleteEntry(pool,user,originId,body,storageDir){
     if(type==='folder'||type==='flowchart'){
       const root=map.get(String(id));
       if(type==='flowchart'?!isFlowchart(root):root?.menu_type!=='folder')fail(409,'Entry type changed.');
-      folders=planDeleteTree(ctx,rows,originId,id,expected_name);
+      folders=planDeleteTree(ctx,rows,originId,id,expected_name,selfFolder);
       const ids=folders.map(m=>m.id);
       const selected=new Set(ids.map(String));
       // Query every child, including corrupt mixed-ownership or otherwise hidden rows.
@@ -152,4 +155,28 @@ async function renameEntry(pool,user,originId,id,body){
     return {success:true};
   });
 }
-module.exports={planDeleteTree,deleteEntry,renameEntry};
+// A content-based revision detects stale edits even within the same DB timestamp.
+function noteRevision(note){
+  return createHash('sha256').update(JSON.stringify([note.item_name,note.note_content??''])).digest('hex');
+}
+
+async function updateNote(pool,user,originId,id,body){
+  const {item_name,note_content,expected_revision}=body||{};
+  const name=typeof item_name==='string'?item_name.trim():'';
+  if(!validId(id)||!name||name.length>150||typeof note_content!=='string'||!note_content.trim()||
+     note_content.length>100000||typeof expected_revision!=='string'||!/^[a-f0-9]{64}$/.test(expected_revision))
+    fail(400,'Enter a note name and content within the allowed limits.');
+  return withOrigin(pool,user,originId,async(c,ctx,_rows,map,origin)=>{
+    if(!canManage(ctx,origin,map))fail(403,'Manage permission required for this folder.');
+    const [[item]]=await c.query('SELECT * FROM workspace_items WHERE id=? AND menu_id=? FOR UPDATE',[id,origin.id]);
+    if(!item||item.item_type!=='note')fail(409,'Note no longer exists in this folder. Reopen the note.');
+    validateItem(item,origin);
+    if(noteRevision(item)!==expected_revision)
+      fail(409,'This note has changed since it was opened. Copy your draft before closing, then reopen the latest note.');
+    if(item.item_name===name&&item.note_content===note_content)return {success:true};
+    await c.query("UPDATE workspace_items SET item_name=?,note_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND menu_id=? AND item_type='note'",
+      [name,note_content,id,origin.id]);
+    return {success:true};
+  });
+}
+module.exports={planDeleteTree,deleteEntry,renameEntry,noteRevision,updateNote};

@@ -7,6 +7,7 @@ const router = express.Router();
 const pool = require('../db/db');
 const access = require('./workspace_access');
 const {isFlowchart} = require('../utils/flowchart');
+const entryMutations=require('../utils/workspace_entry_mutations');
 
 const STORAGE_DIR = path.join(__dirname, '..', 'storage', 'workspace');
 fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -112,6 +113,8 @@ router.put('/items/:itemId/move', async (req, res) => {
 
     const itemId = Number(req.params.itemId);
     const destinationId = Number(req.body.menu_id);
+    const expectedSource = req.body.expected_menu_id;
+    if(expectedSource!==undefined&&(!Number.isSafeInteger(expectedSource)||expectedSource<=0))return res.status(400).json({success:false,message:'Invalid source folder.'});
     if (!Number.isSafeInteger(itemId) || itemId <= 0 ||
         !Number.isSafeInteger(destinationId) || destinationId <= 0) {
       return res.status(400).json({ success: false, message: 'Item atau folder destinasi tidak sah.' });
@@ -128,6 +131,7 @@ router.put('/items/:itemId/move', async (req, res) => {
     const item = itemRows[0];
     if (!await access.allowed(pool,user,item.menu_id)) return res.status(404).json({ success: false, message: 'Item tidak dijumpai atau tiada akses.' });
 
+    if(expectedSource!==undefined&&Number(item.menu_id)!==expectedSource)return res.status(409).json({success:false,message:'Item location changed. Refresh and try again.'});
     const destination = await getAccessibleFolder(user, destinationId);
     if (!destination) return res.status(404).json({ success: false, message: 'Folder destinasi tidak dijumpai atau tiada akses.' });
 
@@ -145,13 +149,14 @@ router.put('/items/:itemId/move', async (req, res) => {
       return res.json({ success: true, message: 'Item sudah berada dalam folder ini.' });
     }
 
-    await pool.query(
-      `UPDATE workspace_items SET menu_id = ?, company_id = ?, user_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+    const [updated]=await pool.query(
+      `UPDATE workspace_items SET menu_id = ?, company_id = ?, user_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND menu_id = ?`,
       [destinationId,
        destination.menu_scope === 'company' ? destination.company_id : null,
        destination.menu_scope === 'personal' ? user.id : null,
-       itemId]
+       itemId,item.menu_id]
     );
+    if(updated.affectedRows!==1)return res.status(409).json({success:false,message:'Item location changed. Refresh and try again.'});
     return res.json({ success: true, message: 'Item berjaya dipindahkan.' });
   } catch (err) {
     return safeError(res, err, 'Gagal memindahkan item.');
@@ -241,7 +246,9 @@ router.get('/note/:itemId', async (req, res) => {
        WHERE wi.id = ? AND wi.item_type = 'note'`, [itemId]
     );
     if (!rows.length || !await access.allowed(pool,user,rows[0].menu_id)) return res.status(404).json({ success: false, message: 'Nota tidak dijumpai.' });
-    res.json({ success: true, note: rows[0] });
+    res.set('Cache-Control','private, no-store');
+    res.json({ success: true, note: rows[0], revision: entryMutations.noteRevision(rows[0]),
+      can_manage: await access.contentManageable(pool,user,rows[0].menu_id) });
   } catch (err) { return safeError(res, err, 'Gagal membuka nota.'); }
 });
 
@@ -335,7 +342,6 @@ router.post('/:menuId/download-entries',async(req,res)=>{
 });
 
 // Explicit, location-bound mutations for the Workspace context menu.
-const entryMutations=require('../utils/workspace_entry_mutations');
 router.post('/:menuId/copy-entries',async(req,res)=>{
   try{
     const user=await getUser(req);
@@ -364,6 +370,18 @@ router.put('/:menuId/items/:itemId/rename',async(req,res)=>{
   }catch(e){
     if(e.status)return res.status(e.status).json({success:false,message:e.message});
     return safeError(res,e,'Rename outcome could not be confirmed. Refresh before retrying.');
+  }
+});
+
+// PUT /api/workspace/:menuId/notes/:itemId — edit an existing note in place
+router.put('/:menuId/notes/:itemId',async(req,res)=>{
+  try{
+    const user=await getUser(req);
+    if(!user)return res.status(401).json({success:false,message:'Please sign in.'});
+    res.json(await entryMutations.updateNote(pool,user,Number(req.params.menuId),Number(req.params.itemId),req.body));
+  }catch(e){
+    if(e.status)return res.status(e.status).json({success:false,message:e.message});
+    return safeError(res,e,'Unable to confirm the note update. Check the latest note before retrying.');
   }
 });
 

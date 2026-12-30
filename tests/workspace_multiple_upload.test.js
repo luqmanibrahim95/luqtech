@@ -6,6 +6,7 @@ const path=require('node:path');
 const vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../public/js/dashboard.js'),'utf8');
 const block=source.slice(source.indexOf('  function setWorkspaceUploadStatus('),source.indexOf("  document.getElementById('workspaceDeleteDismiss')"));
+const flyoutSource=source.slice(source.indexOf('  function bindWorkspaceUploadFlyout('),source.indexOf('  function showWorkspaceContextMenu('));
 const payloadSource=source.slice(source.indexOf('  function quickFolderPayload('),source.indexOf('  function createWorkspaceQuickFolderEditor('));
 const good=()=>({ok:true,status:200,json:async()=>({success:true})});
 const error=(status,message)=>({ok:false,status,json:async()=>({success:false,message})});
@@ -38,7 +39,7 @@ function fixture({responses=[],canManage=true,writable=true,onFetch,scope='compa
     setupMode:()=>ctx.mode==='setup',canWriteWorkspace:()=>!['read_only','setup'].includes(ctx.mode),
     document,AbortController,routeLifetime:new AbortController(),
     window:{handlers:{},alert:message=>alerts.push(message),addEventListener(event,fn){this.handlers[event]=fn;}},
-    FormData:class{constructor(){this.fields=[];}append(key,value){this.fields.push([key,value]);}},
+    setTimeout,clearTimeout,FormData:class{constructor(){this.fields=[];}append(key,value){this.fields.push([key,value]);}},
     fetch:async(url,options)=>{
       const call=url==='/api/sidebar/add'?{url,method:options.method,payload:JSON.parse(options.body)}:{url,method:options.method,fields:options.body.fields};
       calls.push(call);inFlight++;maxInFlight=Math.max(inFlight,maxInFlight);
@@ -57,7 +58,7 @@ function fixture({responses=[],canManage=true,writable=true,onFetch,scope='compa
       activePage=makePage();activePage.button.disabled=ctx.workspaceUploadBusy;activePage.input.disabled=ctx.workspaceUploadBusy;
     }
   };
-  vm.createContext(ctx);vm.runInContext(payloadSource+block,ctx);
+  vm.createContext(ctx);vm.runInContext(payloadSource+flyoutSource+block,ctx);
   return {ctx,page,calls,alerts,progress,meter,count,title,dismiss,progressPanel,activePage:()=>activePage,maxInFlight:()=>maxInFlight,run:(files,permission=canManage)=>{
     page.input.files=files;return ctx.uploadWorkspaceFiles({target:page.input},page,9,permission);
   },runFolder(files,permission=canManage){
@@ -334,9 +335,10 @@ test('Native picker choices remain; mixed Explorer drop belongs to workspace con
     handlers:{},hidden:true,disabled:false,style:{},offsetWidth:210,attributes:{},
     classList:{add(){},remove(){}},setAttribute(k,v){this.attributes[k]=v;},
     addEventListener(event,fn){this.handlers[event]=fn;},click(){this.clicked=true;},
-    contains(){return false;},getBoundingClientRect(){return {left:700,right:815};}
+    contains(){return false;},querySelectorAll(){return [];},getBoundingClientRect(){return {left:700,right:815,top:100,bottom:180};}
   });
   const button=control(),menu=control(),wrap=control(),fileChoice=control(),folderChoice=control();
+  const uploadButton=control(),uploadPanel=control();uploadPanel.offsetHeight=75;uploadPanel.querySelector=()=>({focus(){}});
   const zone=control(),overlay=control(),message=control(),row=control(),blank=control();
   zone.contains=target=>[zone,row,blank].includes(target);
   const fileInput=control(),folderInput=Object.assign(control(),{webkitdirectory:true});
@@ -344,16 +346,18 @@ test('Native picker choices remain; mixed Explorer drop belongs to workspace con
   const page=f.page,original=page.querySelector;
   page.querySelector=selector=>({
     '#workspaceUploadBtn':button,'#workspaceUploadMenu':menu,'.workspace-upload-wrap':wrap,
+    '#workspaceUploadChoiceBtn':uploadButton,'#workspaceUploadChoices':uploadPanel,
     '#workspaceFileInput':fileInput,'#workspaceFolderInput':folderInput,
     '#workspaceDropZone':zone,'#workspaceDropOverlay':overlay,'#workspaceDropMessage':message
   }[selector]||original(selector));
-  f.ctx.window.innerWidth=1000;
+  f.ctx.window.innerWidth=1000;f.ctx.window.innerHeight=700;
   f.ctx.bindWorkspaceUploadMenu(page,9,true);
   button.handlers.click();
   assert.equal(menu.hidden,false);assert.equal(button.attributes['aria-expanded'],'true');
+  assert.equal(uploadPanel.hidden,true);uploadButton.handlers.mouseenter();assert.equal(uploadPanel.hidden,false);
   fileChoice.handlers.click();
   assert.equal(fileInput.clicked,true);assert.equal(menu.hidden,true);
-  button.handlers.click();folderChoice.handlers.click();assert.equal(folderInput.clicked,true);
+  button.handlers.click();uploadButton.handlers.click();folderChoice.handlers.click();assert.equal(folderInput.clicked,true);
   const dataTransfer=transfer([entryFile('Loose.pdf'),entryFolder('Folder',[[entryFile('X.pdf')]])]);
   const event={target:row,dataTransfer,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};
   const handlers=f.ctx.document.handlers;

@@ -52,15 +52,17 @@ async function sourceFileStat(storage,item){
     return stat;
   }catch(e){if(e.code==='ENOENT')fail('Source file is missing from storage. Nothing was copied.');throw e;}
 }
-function planCopy(actor,rows,sourceId,destinationId,includeFlowcharts=false){
+function planCopy(actor,rows,sourceId,destinationId,includeFlowcharts=false,allowRoot=false){
   const map=new Map(rows.map(m=>[String(m.id),m]));
   const source=map.get(String(sourceId)),destination=map.get(String(destinationId));
   const allowed=m=>(m?.menu_type==='folder'||includeFlowcharts&&isFlowchart(m))&&Number(m.is_active)===1&&access.treeContentManage(actor,m,map);
   if(!allowed(source)||destination?.menu_type!=='folder'||!allowed(destination)||source.menu_scope!==destination.menu_scope||
      (source.menu_scope==='company'?!roles.same(source.company_id,destination.company_id):!roles.same(source.user_id,destination.user_id)))
     fail('Manage permission required for both folders in the same workspace.',403);
-  if(source.parent_id==null)fail('Copy is available for subfolders only.');
-  const parent=map.get(String(source.parent_id));if(!parent)fail('Invalid source parent.');
+  if(source.parent_id==null&&!allowRoot)fail('Copy is available for subfolders only.');
+  // A copied root keeps its custom policy. Require a compatible destination
+  // chain (as with subfolder copies) so the copy cannot broaden access.
+  const parent=source.parent_id==null?source:map.get(String(source.parent_id));if(!parent)fail('Invalid source parent.');
   if(!isFlowchart(source))chain(source,map);
   assertCompatibleParents(parent,destination,map);
   const children=new Map();

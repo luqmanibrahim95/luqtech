@@ -29,12 +29,18 @@ function fixture({manage=true, mode='full', x=980, y=680}={}) {
       if(markup.includes('data-context-action="new"')){
         this.newButton=this.root.appendChild(new Element('new'));
         this.sub=this.appendChild(new Element('sub'));this.sub.hidden=true;
-        for(const action of ['folder','note','upload'])this.sub.appendChild(new Element(action));
+        for(const action of ['folder','upload','note'])this.sub.appendChild(new Element(action));
+        this.uploadButton=this.sub.children[1];
+        this.upload=this.appendChild(new Element('upload-panel'));this.upload.hidden=true;
+        for(const action of ['upload-files','upload-folder'])this.upload.appendChild(new Element(action));
       }
     }
+    querySelectorAll(sel){return sel===':scope > button'?this.children:[];}
     querySelector(sel){
       if(sel==='.workspace-context-panel')return this.root;
       if(sel==='.workspace-context-submenu')return this.sub;
+      if(sel==='.workspace-context-upload')return this.upload;
+      if(sel==='[data-context-action="upload"]')return this.uploadButton;
       if(sel==='[data-context-action="new"]')return this.newButton;
       if(sel==='[data-context-action="refresh"]')return this.refresh;
       if(sel==='[data-context-action="paste"]')return this.paste;
@@ -44,6 +50,7 @@ function fixture({manage=true, mode='full', x=980, y=680}={}) {
   }
   const page=new Element();page.buttons={};
   for(const id of ['workspaceNewFolderBtn','workspaceNewNoteBtn','workspaceUploadBtn'])page.buttons['#'+id]=new Element();
+  for(const choice of ['files','folder'])page.buttons['#workspaceUploadMenu [data-upload-choice="'+choice+'"]']=new Element();
   const doc=new Element(),win=new Element();win.innerWidth=1000;win.innerHeight=700;win.getSelection=()=>({toString:()=>''});
   doc.createElement=()=>new Element();
   const loads=[], quickCreates=[];
@@ -57,19 +64,29 @@ function fixture({manage=true, mode='full', x=980, y=680}={}) {
   const menu=()=>page.children[0];
   return {page,doc,win,context,loads,quickCreates,open,menu,Element,tick(){const pending=[...timers.values()];timers.clear();pending.forEach(fn=>fn());}};
 }
-test('Folder opens the inline editor; Note and Upload use the original toolbar; Refresh reloads active folder',()=>{
+test('Folder opens the inline editor; Note opens the note editor; Upload opens the chosen picker directly; Refresh reloads',()=>{
   const f=fixture();
-  for(const [action,id] of [['folder','workspaceNewFolderBtn'],['note','workspaceNewNoteBtn'],['upload','workspaceUploadBtn']]){
+  for(const [action,id] of [['folder','#workspaceNewFolderBtn'],['note','#workspaceNewNoteBtn'],['upload-files','#workspaceUploadMenu [data-upload-choice="files"]'],['upload-folder','#workspaceUploadMenu [data-upload-choice="folder"]']]){
     assert.equal(f.open().defaultPrevented,true);
     const m=f.menu();m.newButton.handlers.mouseenter();
     assert.equal(m.sub.hidden,false);
     assert.ok(m.root.getBoundingClientRect().right<=1000);
     assert.ok(m.sub.getBoundingClientRect().bottom<=700);
-    m.handlers.click({target:m.sub.children.find(e=>e.action===action)});
-    if(action==='folder'){assert.deepEqual(f.quickCreates,[9]);assert.equal(f.page.buttons['#'+id].clicked,undefined);}
-    else assert.equal(f.page.buttons['#'+id].clicked,true);
+    let panel=m.sub;
+    if(action.startsWith('upload-')){
+      assert.equal(m.upload.hidden,true);
+      m.uploadButton.handlers.mouseenter();
+      assert.equal(m.upload.hidden,false);panel=m.upload;
+      assert.ok(panel.getBoundingClientRect().left>=0);
+      assert.ok(panel.getBoundingClientRect().right<=1000);
+      assert.ok(panel.getBoundingClientRect().bottom<=700);
+    }
+    m.handlers.click({target:panel.children.find(e=>e.action===action)});
+    if(action==='folder'){assert.deepEqual(f.quickCreates,[9]);assert.equal(f.page.buttons[id].clicked,undefined);}
+    else assert.equal(f.page.buttons[id].clicked,true);
     assert.equal(f.menu(),undefined);
   }
+  assert.equal(f.page.buttons['#workspaceUploadBtn'].clicked,undefined);
   f.open();const m=f.menu();m.handlers.click({target:m.refresh});assert.deepEqual(f.loads,[9]);
 });
 test('view-only and read-only folders show Refresh only',()=>{
@@ -194,4 +211,15 @@ test('New flyout allows pointer transit, closes on sibling hover/focus and close
   m.newButton.handlers.mouseenter();m.newButton.handlers.mouseleave();m.newButton.handlers.mouseenter();f.tick();
   assert.equal(m.sub.hidden,false,'Returning to New cancels delayed close');
   m.paste.handlers.focus();assert.equal(m.sub.hidden,true);
+});
+
+test('Upload third level opens on hover and click, preserves pointer transit and hides on sibling hover',()=>{
+  const f=fixture();f.open();const m=f.menu();
+  m.newButton.handlers.mouseenter();
+  m.uploadButton.handlers.mouseenter();assert.equal(m.upload.hidden,false);
+  m.uploadButton.handlers.mouseleave();m.sub.handlers.mouseleave();m.upload.handlers.mouseenter();f.tick();
+  assert.equal(m.upload.hidden,false);assert.equal(m.sub.hidden,false);
+  m.sub.children.find(e=>e.action==='note').handlers.mouseenter();assert.equal(m.upload.hidden,true);
+  m.handlers.click({target:m.uploadButton});assert.equal(m.upload.hidden,false);
+  m.refresh.handlers.mouseenter();assert.equal(m.sub.hidden,true);assert.equal(m.upload.hidden,true);
 });

@@ -15,6 +15,7 @@ const validId=id=>Number.isSafeInteger(id)&&id>0;
 const itemColumns="id,menu_id,company_id,user_id,item_type,item_name,storage_path,updated_at,OCTET_LENGTH(CONVERT(COALESCE(note_content,'') USING utf8mb4)) AS note_bytes";
 function validateSelection(origin,body){
   const entries=body?.entries;
+  if(body?.self_folder===true&&(!Array.isArray(entries)||entries.length!==1||entries[0]?.type!=='folder'||entries[0]?.id!==origin))fail(400,'Invalid root folder selection.');
   if(!validId(origin)||!Array.isArray(entries)||!entries.length||entries.length>MAX_ITEMS||
      entries.some(e=>!e||!validId(e.id)||!['folder','file','note','flowchart'].includes(e.type)||typeof e.expected_name!=='string'||!e.expected_name.length||e.expected_name.length>180)||
      new Set(entries.map(e=>(['folder','flowchart'].includes(e.type)?'menu':'item')+':'+e.id)).size!==entries.length)
@@ -61,7 +62,7 @@ async function planDownload(db,user,origin,body,storage,signal){
   const map=new Map(rows.map(m=>[String(m.id),m]));
   const allowed=m=>Boolean(m?.menu_type==='folder'&&access.treeVisible(ctx,m,map));
   const source=map.get(String(origin));
-  if(!allowed(source))fail(404,'Folder not found or access denied.');
+  if(!allowed(source)||(body.self_folder===true&&source.parent_id!=null))fail(404,'Folder not found or access denied.');
   const children=new Map();
   for(const m of rows){const k=String(m.parent_id);if(!children.has(k))children.set(k,[]);children.get(k).push(m);}
   const paths=[],folders=new Map(),usedByParent=new Map(),seenItems=new Set(),itemSnapshots=[],chartEntries=[],chartSnapshots=[];
@@ -81,7 +82,7 @@ async function planDownload(db,user,origin,body,storage,signal){
   }
   for(const e of entries.filter(e=>e.type==='folder')){
     const m=map.get(String(e.id));
-    if(!allowed(m)||!same(m.parent_id,origin))fail(404,'Selected folder not found or access denied.');
+    if(!allowed(m)||!(body.self_folder===true?same(m.id,origin)&&m.parent_id==null:same(m.parent_id,origin)))fail(404,'Selected folder not found or access denied.');
     if(m.menu_name!==e.expected_name)fail(409,'Selection changed. Refresh and try again.');
     visit(m,'');
   }
@@ -151,7 +152,7 @@ async function planDownload(db,user,origin,body,storage,signal){
     add(prefix+uniqueName(menu.menu_name+'.flowchart.json',names(prefix),true),{buffer,size:buffer.length,modified:row.updated_at});
   }
   check();return {entries:paths,filename:archiveName(entries),length:zipLength(paths),
-    folders:[source,...[...folders.values()].map(f=>f.folder)].map(m=>({id:m.id,parent_id:m.parent_id,menu_name:m.menu_name,menu_scope:m.menu_scope,company_id:m.company_id,user_id:m.user_id})),
+    folders:[source,...[...folders.values()].map(f=>f.folder).filter(m=>!same(m.id,source.id))].map(m=>({id:m.id,parent_id:m.parent_id,menu_name:m.menu_name,menu_scope:m.menu_scope,company_id:m.company_id,user_id:m.user_id})),
     items:itemSnapshots,charts:chartSnapshots};
 }
 const equalNullable=(a,b)=>a==null?b==null:same(a,b);

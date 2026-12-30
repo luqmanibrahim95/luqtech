@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
-const {planDeleteTree,deleteEntry,renameEntry}=require('../utils/workspace_entry_mutations');
+const {planDeleteTree,deleteEntry,renameEntry,noteRevision,updateNote}=require('../utils/workspace_entry_mutations');
 const base={menu_scope:'company',company_id:5,user_id:null,menu_type:'folder',is_active:1,permission_mode:'custom',access_visibility:'all',access_targets:'[]',manage_mode:'all',manage_targets:'[]'};
 const admin={id:1,company_id:5,is_admin:1,status:'active',email_verified:1};
 const staff={...admin,id:2,is_admin:0};
@@ -55,8 +55,8 @@ function fixture(options={}){
         const old=rows.length;rows=rows.filter(r=>r.id!==args[0]);return [{affectedRows:old-rows.length}];
       }
       if(sql.startsWith('UPDATE workspace_items SET item_name=')){
-        const file=sql.includes('file_name='),id=args[file?2:1],item=items.find(r=>r.id===id);
-        item.item_name=args[0];if(file)item.file_name=args[1];return [{affectedRows:1}];
+        const file=sql.includes('file_name='),note=sql.includes('note_content='),id=args[file||note?2:1],item=items.find(r=>r.id===id);
+        item.item_name=args[0];if(file)item.file_name=args[1];if(note)item.note_content=args[1];return [{affectedRows:1}];
       }
       if(sql.startsWith('INSERT INTO luqtech_role_audit'))return [{}];
       throw Error('Unexpected SQL: '+sql);
@@ -186,4 +186,48 @@ test('Flowchart deletion is location-bound and cannot delete a same-ID uploaded 
  const f2=fixture({rows:f.rows(),items:f.items(),diagrams:[104]});
  const nested=await deleteEntry(f2.db,admin,9,{id:10,type:'folder',expected_name:'Project',confirm_delete:true},dir);
  assert.equal(nested.flowcharts,1);assert.equal(f2.diagrams().has(104),false);
+});
+
+test('Sidebar root delete requires explicit self selection and permission over every descendant',async t=>{
+  const dir=await storage(t);
+  const body={...request(9,'folder','Origin'),self_folder:true};
+  const blocked=fixture({actor:staff,rows:tree().map(r=>r.id===11?{...r,permission_mode:'custom',manage_targets:'[1]',manage_mode:'selected'}:r)});
+  await assert.rejects(deleteEntry(blocked.db,staff,9,body,dir),{status:403});
+  assert.equal(blocked.commits(),0);
+  const f=fixture({actor:staff});
+  await assert.rejects(deleteEntry(f.db,staff,10,{...project,self_folder:true},dir),{status:409});
+  await assert.rejects(deleteEntry(f.db,staff,9,{...project,self_folder:true},dir),{status:400});
+  const result=await deleteEntry(f.db,staff,9,body,dir);
+  assert.equal(result.folders,4);assert.equal(result.items,4);
+  assert.deepEqual(f.rows().map(r=>r.id),[20]);
+  assert.equal(f.items().length,0);
+});
+
+test('Note update preserves identity and ownership, multiline content and other entries; stale revision conflicts',async()=>{
+  const f=fixture({actor:staff}),before=structuredClone(f.items());
+  const old=before.find(r=>r.id===102),revision=noteRevision(old);
+  const text='Line 1\n\nLine 3: <script>plain text</script>  ';
+  const body={item_name:'Updated note',note_content:text,expected_revision:revision};
+  assert.deepEqual(await updateNote(f.db,staff,11,102,body),{success:true});
+  assert.deepEqual(f.items().find(r=>r.id===102),{...old,item_name:'Updated note',note_content:text});
+  assert.deepEqual(f.items().filter(r=>r.id!==102),before.filter(r=>r.id!==102));
+  await assert.rejects(updateNote(f.db,staff,11,102,body),{status:409});
+  assert.equal(f.items().find(r=>r.id===102).note_content,text);
+  assert.equal(f.commits(),1);
+});
+test('Note update rejects foreign, moved, file-type, view-only, invalid and oversized requests without modifying rows',async()=>{
+  const original=files(),old=original.find(r=>r.id===102),body={item_name:'Updated',note_content:'One\nTwo',expected_revision:noteRevision(old)};
+  for(const [opts,user,folder,id,payload,status] of [
+    [{},staff,20,102,body,403],
+    [{},staff,10,102,body,409],
+    [{},staff,10,101,body,409],
+    [{rows:tree().map(r=>r.id===9?{...r,manage_targets:'[1]'}:r),actor:staff},staff,11,102,body,403],
+    [{},staff,11,102,{...body,note_content:'  '},400],
+    [{},staff,11,102,{...body,note_content:'x'.repeat(100001)},400],
+    [{},staff,11,102,{...body,expected_revision:''},400]
+  ]){
+    const f=fixture(opts);
+    await assert.rejects(updateNote(f.db,user,folder,id,payload),{status});
+    assert.deepEqual(f.items(),original);
+  }
 });

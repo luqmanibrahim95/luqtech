@@ -164,3 +164,20 @@ test('Flowchart copy creates independent menu and diagram, preserves inherited p
  await assert.rejects(copyEntries(f.db,staff,30,selected,f.storage),{status:403});
  await assert.rejects(copyEntries(f.db,staff,10,{source_folder_id:10,entries:[req(51,'folder','Inspection')]},f.storage),{status:409});
 });
+
+test('Sidebar root copy is location-bound, keeps policies and copies independent files',async t=>{
+  const f=await fixture(t,{actor:admin});
+  const rootBody={source_folder_id:10,self_folder:true,entries:[req(10,'folder','Origin')]};
+  const delegated=await fixture(t);
+  await assert.rejects(copyEntries(delegated.db,staff,20,rootBody,delegated.storage),{status:403});
+  await assert.rejects(copyEntries(f.db,admin,12,rootBody,f.storage),{status:409});
+  await assert.rejects(copyEntries(f.db,admin,30,rootBody,f.storage),{status:409});
+  await assert.rejects(copyEntries(f.db,admin,20,{...rootBody,source_folder_id:11,entries:[req(11,'folder','CLOU')]},f.storage),{status:403});
+  const r=await copyEntries(f.db,admin,20,rootBody,f.storage);
+  assert.equal(r.folders,3);assert.equal(r.items,3);
+  const root=f.rows().find(m=>m.id!==10&&m.menu_name==='Origin');
+  assert.equal(root.parent_id,20);assert.equal(root.permission_mode,'custom');
+  assert.equal(root.manage_targets,'[1,2]');
+  assert.ok(f.items().filter(i=>i.item_name==='Report.pdf').every(i=>i.storage_path));
+  assert.equal(new Set(f.items().filter(i=>i.item_name==='Report.pdf').map(i=>i.storage_path)).size,2);
+});

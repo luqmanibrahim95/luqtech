@@ -84,7 +84,7 @@ const server=createServer((req,res)=>{
   assert.equal(await row().locator('input[type=checkbox]').count(),1);
   await row().click();await row().click({button:'right'});
   const labels=await page.locator('.workspace-folder-context button').allTextContents();
-  assert.deepEqual(labels.map(v=>v.slice(1)),['Open','Edit','Download','Rename','Copy','Delete','Properties']);
+  assert.deepEqual(labels.map(v=>v.slice(1)),['Open','Edit','Download','Rename','Cut','Copy','Delete','Properties']);
   await page.locator('[data-context-action="properties"]').click();
   await page.locator('#customMenuBackdrop:not([hidden])').waitFor();
   await page.locator('#customMenuParentButton').click();
@@ -130,6 +130,12 @@ const server=createServer((req,res)=>{
   await copied.waitFor({state:'detached'});
   assert.deepEqual(commands[2],['delete',{id:23,type:'flowchart',expected_name:'Renamed IQC Flow (Copy)',confirm_delete:true}]);
   assert.equal(await row().count(),1);
+  // Cut/Paste preserves the chart ID and leaves same-ID file untouched.
+  await row().click({button:'right'});await page.locator('[data-context-action=cut]').click();
+  assert.equal(await row().evaluate(e=>e.classList.contains('is-workspace-cut')),true);assert.equal(calls.length,4);
+  await folder(1).locator(':scope > .custom-menu-row').click({button:'right'});
+  await page.locator('[data-context-action=paste]').click();await row().waitFor({state:'detached'});await waitMove(5);
+  assert.equal(calls[4].parent_id,1);assert.equal(await page.locator('[data-workspace-entry-key="file:21"]').count(),1);
   // Direct link after chart has moved; URL is unchanged and current location is resolved again.
   menus[3].parent_id=1;
   await page.goto(url+'/flowchart.html?id=21&returnTo=https://example.invalid');

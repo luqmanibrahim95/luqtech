@@ -299,11 +299,32 @@
 .workspace-error{max-width:620px;margin:35px auto;padding:25px;border:1px solid #f1d1d1;border-radius:12px;background:#fff}
 .workspace-error h2{margin:0 0 8px;color:#9f3030;font-size:18px}
 .workspace-error p{color:#7d8795;font-size:13px}
-.workspace-note-backdrop{position:fixed;inset:0;z-index:1100;display:grid;place-items:center;padding:20px;background:rgba(20,35,60,.48)}
-.workspace-note-dialog{width:min(100%,680px);max-height:min(80vh,720px);overflow:auto;border-radius:15px;background:#fff;padding:22px;box-shadow:0 20px 60px rgba(15,30,55,.25)}
-.workspace-note-head{display:flex;align-items:center;justify-content:space-between;gap:15px;padding-bottom:12px;border-bottom:1px solid #edf1f6}
-.workspace-note-head h2{margin:0;color:#203864;font-size:18px}
-.workspace-note-content{margin:18px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#46556d;font:13px/1.7 'Segoe UI',sans-serif}
+/* Workspace note editor uses a native modal so focus and keyboard stay inside it. */
+.workspace-note-dialog{position:fixed;inset:0;margin:auto;width:min(760px,calc(100vw - 32px));height:fit-content;max-height:calc(100dvh - 32px);box-sizing:border-box;overflow:auto;border:1px solid #dbe3ef;border-radius:14px;background:#fff;color:#34445d;padding:0;box-shadow:0 20px 60px rgba(15,30,55,.25)}
+.workspace-note-dialog::backdrop{background:rgba(20,35,60,.43)}
+.workspace-note-form{display:flex;flex-direction:column;margin:0}
+.workspace-note-head{display:flex;align-items:center;gap:12px;padding:18px 22px;border-bottom:1px solid #e4eaf2;background:#f8fafd}
+.workspace-note-icon{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:#e7eefb;color:#31558f}
+.workspace-note-icon .workspace-command-icon{width:22px;height:22px}
+.workspace-note-head>div{flex:1;min-width:0}
+.workspace-note-head h2{margin:0 0 3px;color:#203864;font-size:19px;font-weight:650}
+.workspace-note-location{margin:0;color:#687a92;font-size:12px;overflow-wrap:anywhere}
+.workspace-note-close{flex:none;display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:7px;background:transparent;color:#65758b;font-size:24px;cursor:pointer}
+.workspace-note-close:hover{background:#e7eefb;color:#203864}
+.workspace-note-fields{display:flex;flex-direction:column;padding:20px 22px;gap:8px}
+.workspace-note-fields label{font:600 13px/1.4 'Segoe UI',sans-serif;color:#34445d}
+.workspace-note-fields input,.workspace-note-fields textarea{display:block;width:100%;box-sizing:border-box;background:#fff;color:#26364f;border:1px solid #cfdae9;border-radius:8px;padding:10px 12px;font:14px/1.65 'Segoe UI',sans-serif;outline:none}
+.workspace-note-fields input{margin-bottom:8px}
+.workspace-note-fields textarea{height:clamp(160px,36vh,350px);min-height:120px;max-height:55vh;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere}
+.workspace-note-fields input:focus,.workspace-note-fields textarea:focus{border-color:#6488c5;box-shadow:0 0 0 3px rgba(71,122,197,.13)}
+.workspace-note-fields input[readonly],.workspace-note-fields textarea[readonly]{background:#f6f8fb}
+.workspace-note-meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;color:#6d7d91;font-size:12px}
+.workspace-note-error{border-radius:7px;background:#fff0f0;color:#9f3030;padding:10px 12px;margin:3px 0 0;font-size:13px;overflow-wrap:anywhere}
+.workspace-note-footer{display:flex;justify-content:flex-end;gap:8px;padding:14px 22px;border-top:1px solid #e4eaf2;background:#f8fafd}
+.workspace-note-footer .workspace-btn{min-height:36px;padding:0 16px;font-size:13px}
+.workspace-note-footer .workspace-btn:disabled{opacity:.55;cursor:not-allowed}
+.workspace-note-dialog [hidden]{display:none!important}
+@media(max-width:540px){.workspace-note-head,.workspace-note-fields,.workspace-note-footer{padding:14px}.workspace-note-footer .workspace-btn{flex:0 1 auto}}
 .custom-menu-chevron-btn{display:grid;place-items:center;flex:0 0 25px;width:25px;height:30px;border:0;border-radius:6px;background:transparent;color:#8b9bb1;font-size:17px;cursor:pointer;transition:transform .18s,background .18s}
 .custom-menu-chevron-btn:hover{background:#f2f6fc;color:#2f4f90}
 .custom-menu-item.is-open>.custom-menu-row .custom-menu-chevron-btn{transform:rotate(90deg)}
@@ -772,6 +793,7 @@ body:has(#mainContent > .workspace-pdf-viewer) > .header #dropdownMenu{top:calc(
   box-shadow: 0 8px 25px rgba(25, 45, 78, .18);
 }
 .workspace-background-menu .workspace-context-submenu { z-index: 151; }
+.workspace-background-menu .workspace-context-upload { z-index: 152; }
 .workspace-background-menu .workspace-context-panel[hidden] { display: none !important; }
 .workspace-background-menu button {
   display: flex;
@@ -1178,3 +1200,18 @@ body:has(#mainContent > .workspace-page) > .header #dropdownMenu{top:calc(100% +
 .workspace-entry-icon.is-flowchart{background:#e8effa;color:#294b81;font-size:25px;font-weight:700}
 .custom-menu-heading.is-drop-target,.workspace-address-root.is-drop-target,.workspace-crumb.is-drop-target{outline:2px dashed #31558f;outline-offset:-2px;background:#eaf1ff;border-radius:6px}
 .workspace-list-scroll.is-flowchart-drop-target{outline:2px dashed #31558f;outline-offset:-2px;background:#f2f6ff}
+
+/* A cut is only a pending move: keep the row present, but fade its contents. */
+.workspace-entry-row.is-workspace-cut .workspace-entry-icon,
+.workspace-entry-row.is-workspace-cut .workspace-entry-open,
+.workspace-entry-row.is-workspace-cut .workspace-entry-meta,
+.custom-menu-row.is-workspace-cut .custom-menu-main .nav-label,
+.custom-menu-row.is-workspace-cut .custom-menu-main .nav-icon {opacity:.55}
+.workspace-explorer-status #workspaceCutCount{color:#64748b;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-explorer-status #workspaceCutCount[hidden]{display:none!important}
+
+/* The New menu's Upload command opens a second, compact panel. */
+.workspace-command-menu .workspace-menu-arrow{margin-left:auto;font-size:18px;line-height:1}
+.workspace-command-menu button[aria-expanded="true"]{background:#edf3ff;color:#2f4f90}
+.workspace-upload-flyout{width:152px;z-index:91;top:0;left:100%;right:auto;max-height:calc(100vh - 16px);overflow:auto}
+.workspace-upload-flyout[hidden]{display:none!important}

@@ -14,6 +14,7 @@ const same=roles.same;
 const {isFlowchart,readStoredDiagram,MARKER}=require('./flowchart');
 function validateRequest(target,body){
   const {source_folder_id:origin,entries}=body||{};
+  if(body?.self_folder===true&&(!Array.isArray(entries)||entries.length!==1||entries[0]?.type!=='folder'||entries[0]?.id!==origin))fail(400,'Invalid root folder selection.');
   if(!validId(target)||!validId(origin)||!Array.isArray(entries)||!entries.length||entries.length>MAX_ITEMS||
      entries.some(e=>!e||!validId(e.id)||!['folder','file','note','flowchart'].includes(e.type)||typeof e.expected_name!=='string'||!e.expected_name.length||e.expected_name.length>180)||
      new Set(entries.map(e=>(['folder','flowchart'].includes(e.type)?'menu':'item')+':'+e.id)).size!==entries.length)
@@ -40,16 +41,16 @@ async function copyEntries(pool,user,target,body,storage){
     const map=new Map(rows.map(m=>[String(m.id),m])),source=map.get(String(origin)),dest=map.get(String(target));
     const ctx=await access.context(c,actor);
     const manageable=m=>m?.menu_type==='folder'&&Number(m.is_active)===1&&access.treeContentManage(ctx,m,map);
-    if(!source||source.menu_type!=='folder'||!access.treeVisible(ctx,source,map)||!manageable(dest))
+    if(!source||source.menu_type!=='folder'||(body.self_folder===true&&source.parent_id!=null)||!access.treeVisible(ctx,source,map)||!manageable(dest))
       fail(403,'Manage permission required for the selected destination.');
     const plans=[],loose=[],allIds=new Set();
     const folderNames=new Set(rows.filter(m=>same(m.parent_id,target)).map(m=>key(m.menu_name)));
     for(const entry of entries){
       if(entry.type==='folder'||entry.type==='flowchart'){
         const root=map.get(String(entry.id));
-        if(!root||(entry.type==='flowchart'?!isFlowchart(root):root.menu_type!=='folder')||!same(root.parent_id,origin)||root.menu_name!==entry.expected_name)
+        if(!root||(entry.type==='flowchart'?!isFlowchart(root):root.menu_type!=='folder')||!(body.self_folder===true?same(root.id,origin)&&root.parent_id==null:same(root.parent_id,origin))||root.menu_name!==entry.expected_name)
           fail(409,'Source folder changed. Refresh before retrying.');
-        const plan=planCopy(ctx,rows,entry.id,target,true);
+        const plan=planCopy(ctx,rows,entry.id,target,true,body.self_folder===true);
         plan.name=copyName(root.menu_name,folderNames);folderNames.add(key(plan.name));
         for(const folder of plan.folders){
           if(allIds.has(String(folder.id)))fail(409,'Overlapping folder selection.');
