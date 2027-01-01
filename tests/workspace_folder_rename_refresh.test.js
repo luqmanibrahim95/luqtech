@@ -18,7 +18,7 @@ function renameFixture(response){
   const original={replaceWith(node){holder=node;holder.isConnected=true;}};
   const row={draggable:true,querySelector:()=>original};
   const ctx={
-    activeWorkspaceFolderId:9,mainContent:page,canWriteWorkspace:()=>true,
+    activeWorkspaceFolderId:9,mainContent:page,canWriteWorkspace:()=>true,isDocumentMenu:()=>false,
     document:{createElement(tag){
       const el={handlers:{},setAttribute(){},addEventListener(name,fn){this.handlers[name]=fn;},appendChild(){},focus(){},select(){},replaceWith(){this.isConnected=false;}};
       if(tag==='input')input=el;
@@ -77,7 +77,7 @@ function propertiesFixture({contentOnly=false,visible=true,pageConnected=true,ch
     mainContent:panel,activeWorkspaceFolderId:9,editingMenuId:42,editingRecord:old,editingContentOnly:contentOnly,
     customForm:{addEventListener(event,fn){submit=fn;}},customMessage:{textContent:''},customSaveButton:{disabled:false},
     FormData:class{entries(){return Object.entries({menu_name:'New name',menu_icon:'folder',menu_scope:'company',permission_mode:'inherit',access_visibility:'all',manage_mode:'all'});}},
-    canWriteWorkspace:()=>true,setupMode:()=>false,movingFolder:false,movePending:()=>false,creationParent:null,delegatedCreation:()=>false,
+    canWriteWorkspace:()=>true,setupMode:()=>false,movingFolder:false,movePending:()=>false,creationParent:null,creatingDocument:false,delegatedCreation:()=>false,
     managerBox:{querySelectorAll:()=>[]},targetBox:{querySelectorAll:()=>[]},
     afterFolderSave:null,customMenus:[{id:9},{id:42}],
     fetch:async(url,opts)=>{calls.push([url,opts.method,JSON.parse(opts.body)]);return {ok:true,json:async()=>({success:true})};},

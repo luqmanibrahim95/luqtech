@@ -1,0 +1,58 @@
+/* Identical licensed font files are used by the browser and server PDF.
+   Keep the existing document font names; no stored content is changed. */
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/LiberationSerif-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/LiberationSerif-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap;}
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/LiberationSerif-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/LiberationSerif-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap;}
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Cambria";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/LiberationSerif-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/LiberationSerif-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/LiberationSerif-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/LiberationSerif-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Times New Roman";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/LiberationSans-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/LiberationSans-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/LiberationSans-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/LiberationSans-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Arial";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/LiberationSans-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/LiberationSans-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/LiberationSans-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/LiberationSans-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Calibri";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSerif-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSerif-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSerif-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSerif-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Georgia";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSans-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSans-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSans-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSans-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Verdana";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSans-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSans-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSans-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSans-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:normal;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:400;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}
+@font-face{font-family:"Tahoma";src:url("/css/document-fonts/NotoSansSymbols2-Regular.ttf") format("truetype");font-weight:700;font-style:italic;unicode-range:U+2610-2612,U+2713-2718;font-display:swap;}

@@ -23,14 +23,14 @@ function files(){return [
 ];}
 function fixture(options={}){
   let rows=options.rows||tree(),items=options.items||files(),snapshot,commits=0,rollbacks=0;
-  let diagrams=new Set(options.diagrams||[]);
+  let diagrams=new Set(options.diagrams||[]),documents=new Set(options.documents||[]);
   const queries=[];
   const actor=options.actor||admin;
   const db={
     async getConnection(){return this;},
-    async beginTransaction(){snapshot=structuredClone({rows,items,diagrams});},
+    async beginTransaction(){snapshot=structuredClone({rows,items,diagrams,documents});},
     async commit(){if(options.failCommit)throw Error('commit unavailable');commits++;snapshot=null;},
-    async rollback(){rollbacks++;if(snapshot){rows=snapshot.rows;items=snapshot.items;diagrams=snapshot.diagrams;snapshot=null;}},
+    async rollback(){rollbacks++;if(snapshot){rows=snapshot.rows;items=snapshot.items;diagrams=snapshot.diagrams;documents=snapshot.documents;snapshot=null;}},
     release(){},
     async query(sql,args){
       queries.push({sql,args});
@@ -46,6 +46,7 @@ function fixture(options={}){
         assert.equal(commits,1,'storage check must follow successful commit');
         return [items.filter(r=>r.storage_path===args[0])];
       }
+      if(sql.startsWith('DELETE FROM workspace_documents'))return [{affectedRows:documents.delete(args[0])?1:0}];
       if(sql.startsWith('DELETE FROM workspace_flowcharts'))return [{affectedRows:diagrams.delete(args[0])?1:0}];
       if(sql.startsWith('DELETE FROM workspace_items')){
         const old=items.length;items=items.filter(r=>!args[0].includes(r.id));return [{affectedRows:old-items.length}];
@@ -62,7 +63,7 @@ function fixture(options={}){
       throw Error('Unexpected SQL: '+sql);
     }
   };
-  return {db,queries,rows:()=>rows,items:()=>items,diagrams:()=>diagrams,commits:()=>commits,rollbacks:()=>rollbacks};
+  return {db,queries,rows:()=>rows,items:()=>items,diagrams:()=>diagrams,documents:()=>documents,commits:()=>commits,rollbacks:()=>rollbacks};
 }
 async function storage(t){
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'luq-delete-'));
@@ -230,4 +231,24 @@ test('Note update rejects foreign, moved, file-type, view-only, invalid and over
     await assert.rejects(updateNote(f.db,user,folder,id,payload),{status});
     assert.deepEqual(f.items(),original);
   }
+});
+
+test('Document deletion is location-bound, retains same-ID file and deletes nested document data',async t=>{
+ const dir=await storage(t),rows=tree();
+ rows.push({...base,id:101,parent_id:9,menu_name:'Report',menu_type:'module',target_url:'/document.html',permission_mode:'inherit'});
+ rows.push({...base,id:104,parent_id:11,menu_name:'Nested report',menu_type:'module',target_url:'/document.html',permission_mode:'inherit'});
+ const f=fixture({rows,documents:[101,104]});
+ await assert.rejects(deleteEntry(f.db,admin,9,{id:101,type:'flowchart',expected_name:'Report',confirm_delete:true},dir),{status:409});
+ const result=await deleteEntry(f.db,admin,9,{id:101,type:'document',expected_name:'Report',confirm_delete:true},dir);
+ assert.equal(result.documents,1);assert.equal(f.items().some(i=>i.id===101),true);assert.equal(f.documents().has(101),false);
+ const f2=fixture({rows:f.rows(),items:f.items(),documents:[104]});
+ const nested=await deleteEntry(f2.db,admin,9,{id:10,type:'folder',expected_name:'Project',confirm_delete:true},dir);
+ assert.equal(nested.documents,1);assert.equal(f2.documents().has(104),false);
+});
+
+test('Numbered files cannot be renamed; unnumbered item behaviour is unchanged',async()=>{
+ const rows=files();rows[0].document_number_id=77;rows[0].document_number_role='record';
+ const f=fixture({items:rows});
+ await assert.rejects(renameEntry(f.db,admin,9,10,{item_name:'Altered.pdf',expected_name:'Loose.pdf'}),{status:409});
+ assert.equal(f.items()[0].item_name,'Loose.pdf');
 });

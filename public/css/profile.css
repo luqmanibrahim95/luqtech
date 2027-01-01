@@ -112,3 +112,30 @@
   .profile-directory-person span{max-width:160px}
   .profile-directory-id strong{font-size:9px}
 }
+
+/* Private signature tab. Separate saved image and draft workspace. */
+.signature-private{font-size:11px;font-weight:700;color:#355987;border:1px solid #d9e4f2;background:#f1f5fb;padding:5px 9px;border-radius:6px}
+.signature-grid{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:24px;align-items:start}
+.signature-saved,.signature-editor{min-width:0}
+.signature-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px}
+.signature-title strong,.signature-editor>strong{font-size:13px;color:#344a69}
+#signatureState{font-size:11px;color:#77859a}
+#signatureState.is-saved{color:#16815b;font-weight:700}
+.signature-preview{height:166px;display:flex;align-items:center;justify-content:center;border:1px solid #dce4ee;border-radius:8px;background:#fff;padding:12px;overflow:hidden}
+.signature-preview img{display:block;max-width:100%;max-height:100%;object-fit:contain}
+.signature-preview img[hidden],.signature-preview span[hidden],.signature-card [hidden]{display:none!important}
+.signature-preview span{font-size:12px;color:#8490a2}
+.signature-remove{margin-top:10px;color:#a53d3d}
+.signature-modes{display:flex;gap:7px;flex-wrap:wrap;margin:11px 0 10px}
+.signature-modes .is-selected{background:#eaf1fc;border-color:#9cb3d4;color:#234b80}
+.signature-card canvas{display:block;box-sizing:border-box;width:100%;height:auto;aspect-ratio:1000/320;border:1px solid #c8d5e5;border-radius:8px;background:#fff}
+#signatureCanvas{cursor:crosshair;touch-action:none;background:linear-gradient(to bottom,transparent 74%,#e5ebf3 74%,#e5ebf3 calc(74% + 1px),transparent calc(74% + 1px)),#fff}
+#signatureCanvas.is-disabled{cursor:default;opacity:.65}
+.signature-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap}
+.signature-actions>span{font-size:11px;color:#8490a2}
+.signature-file{margin-top:10px}
+.signature-file input{padding:8px}
+#signatureClearUpload{margin-top:8px}
+.signature-footer{flex-wrap:wrap}
+.signature-footer .profile-inline-message{flex:1;min-width:120px}
+@media(max-width:950px){.signature-grid{grid-template-columns:1fr;gap:20px}.signature-preview{height:140px}}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luqtech Form Viewer</title>
+<link rel="stylesheet" href="/css/document-fonts.css?v=1">
+<link rel="stylesheet" href="/css/document.css?v=3.7">
+<link rel="stylesheet" href="/css/session.css?v=1">
+</head>
+<body class="document-form-viewer">
+<header class="doc-header">
+<a id="doc-back" href="/dashboard.html">← Workspace</a>
+<div class="doc-brand">LUQTECH <span>Form Viewer <small>V2.0</small></span></div>
+<span id="doc-state" role="status" aria-live="polite">Loading…</span>
+</header>
+<form id="doc-app" aria-busy="true">
+<section class="doc-titlebar"><div><h1 id="doc-name">Luqtech Form</h1><p id="doc-access">Opening form…</p></div><div class="doc-signature-actions"><a id="doc-current-attempt" class="workflow-current-link" hidden>Back to current report</a><button type="button" id="doc-history" hidden>View history</button><button type="button" id="doc-reopen" class="workflow-reopen" hidden disabled>Edit &amp; Resubmit</button><button type="button" id="doc-withdraw" class="workflow-withdraw" hidden disabled>Withdraw report</button><button type="button" id="doc-reject" class="workflow-reject" hidden disabled>Reject report</button><button type="button" id="doc-export-pdf" hidden disabled>Export PDF</button><button class="primary" id="doc-save" disabled>Save answers</button></div></section>
+<section id="doc-workflow" aria-label="Approval workflow" aria-live="polite" hidden>
+<div class="workflow-line"><span id="workflow-badge" class="workflow-badge"></span><span id="workflow-attempt" class="workflow-attempt" hidden></span><span id="workflow-summary"></span></div>
+<div id="workflow-closure" hidden><p id="workflow-actor"></p><p id="workflow-reason"></p><p id="workflow-archive-note" class="workflow-archive-note">Closed attempt — previous signatures are retained for reference, not approval. Editing, signing and PDF export are disabled.</p><p id="workflow-reopen-hint" hidden></p></div>
+<p id="workflow-previous" hidden></p>
+</section>
+<p id="doc-error" role="alert" hidden></p>
+<div id="doc-number-status" class="number-status" role="status" hidden></div>
+<div id="form-output-result" hidden role="status"><span id="form-output-message"></span> <a id="form-output-open">Open file</a> · <a id="form-output-folder">Open destination folder</a></div>
+<section id="doc-canvas" aria-label="Form page">
+<div id="paper-wrap"><article id="doc-paper" class="form-sheet" aria-label="Form page">
+<div id="header-region" class="region"><div id="header-text" class="doc-editor"></div></div>
+<div id="body-region" class="region"><div id="body-text" class="doc-editor"></div></div>
+<div id="footer-region" class="region"><div id="footer-text" class="doc-editor"></div></div>
+</article></div>
+</section>
+<footer class="doc-footer"><span id="page-count">Page 1 of 1</span><span id="paper-info"></span><span id="doc-fill-hint">Design locked · Fill the designated fields</span><span id="overflow" hidden>Content exceeds the available page region — scroll to view.</span>
+<div class="doc-zoom-controls" role="group" aria-label="Page zoom">
+  <button type="button" id="fit-width" title="Fit page width">Fit width</button><button type="button" id="fit-page" title="Fit one page">Fit page</button>
+  <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button><input type="range" id="zoom-slider" min="25" max="200" step="1" value="100" aria-label="Document zoom percentage" title="Document zoom (Ctrl+Scroll)"><button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" id="zoom-info" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button>
+</div></footer>
+</form>
+<dialog id="workflow-dialog" aria-labelledby="workflow-dialog-title">
+<form id="workflow-action-form">
+<h2 id="workflow-dialog-title"></h2>
+<p id="workflow-dialog-description"></p>
+<label id="workflow-review-label" for="workflow-review-field" hidden>Approval field<select id="workflow-review-field"></select></label>
+<label for="workflow-action-reason">Reason <span aria-hidden="true">*</span><textarea id="workflow-action-reason" required maxlength="500" rows="4" placeholder="Explain why this report cannot proceed."></textarea></label>
+<p id="workflow-dialog-error" role="alert" hidden></p>
+<p class="workflow-dialog-note">This closes the current submission. Its answers and signatures are retained; the original first signer with Manage permission can reopen it for correction.</p>
+<div class="workflow-dialog-actions"><button type="button" id="workflow-cancel">Cancel</button><button type="submit" id="workflow-confirm" class="workflow-danger"></button></div>
+</form>
+</dialog>
+<dialog id="history-dialog" aria-labelledby="history-dialog-title">
+<div class="history-heading"><h2 id="history-dialog-title">Submission history</h2><button type="button" id="history-close" aria-label="Close history">Close</button></div>
+<p class="history-intro">Previous attempts are retained for reference. They cannot be edited, signed or exported.</p>
+<div id="history-list"></div>
+</dialog>
+<script src="/js/session_monitor.js?v=1"></script>
+<script src="/js/document_smart.js?v=7"></script>
+<script src="/js/document_naming.js?v=3"></script>
+<script src="/js/document_rich.js?v=3.7"></script>
+<script src="/js/document_pages.js?v=2.8"></script><script src="/js/form_smart_field.js?v=5"></script><script src="/js/form_image_field.js?v=2.4"></script><script src="/js/form_pdf_layout.js?v=3"></script><script src="/js/form_signature_field.js?v=3"></script><script src="/js/luqform.js?v=3.6"></script>
+</body>
+</html>

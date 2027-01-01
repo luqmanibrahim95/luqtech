@@ -4,9 +4,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/planning_scheduler.test.js && node tests/planning_time_scheduler.test.js && node tests/planning_working_day_overrides.test.js && node tests/auth_tokens.test.js && node --test tests/flowchart.test.js"
+    "test": "node tests/planning_scheduler.test.js && node tests/planning_time_scheduler.test.js && node tests/planning_working_day_overrides.test.js && node tests/auth_tokens.test.js && node --test tests/flowchart.test.js tests/document.test.js tests/document_images.test.js tests/document_rich.test.js tests/document_naming.test.js tests/document_naming_editor.test.js tests/document_numbering.test.js tests/document_sequence_scope.test.js tests/document_system_fields.test.js tests/luqform.test.js tests/luqform_pdf.test.js tests/choice_fields.test.js tests/user_signature.test.js tests/form_signature.test.js tests/field_alignment.test.js tests/form_signer_policy.test.js tests/form_workflow.test.js tests/form_correction.test.js tests/form_access.test.js tests/form_access_designer.test.js"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "bcrypt": "^6.0.0",
     "body-parser": "^2.2.0",
     "cookie-parser": "^1.4.7",
@@ -14,6 +15,8 @@
     "express": "^4.21.2",
     "multer": "^2.2.0",
     "mysql2": "^3.14.1",
+    "pdf-lib": "^1.17.1",
+    "sharp": "^0.34.5",
     "stripe": "23.4.0"
   }
 }

@@ -14,7 +14,8 @@ const readPaths=[
   /^\/org-chart(\/(get|company-members))?$/,
   /^\/sidebar(\/manage)?$/,
   /^\/flowcharts\/\d+$/,
-  /^\/workspace\/(\d+|(note|preview|download)\/\d+)$/
+  /^\/documents\/\d+$/,
+  /^\/workspace\/(\d+|(note|preview|download|forms)\/\d+)$/
 ];
 function routeKey(req){
   const method=req.method==='HEAD'?'GET':req.method;

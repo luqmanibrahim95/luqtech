@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Document Designer | Luqtech</title>
+<link rel="stylesheet" href="/css/document-fonts.css?v=1">
+<link rel="stylesheet" href="/css/document.css?v=3.7">
+<link rel="stylesheet" href="/css/session.css?v=1">
+</head>
+<body class="document-designer">
+<header class="doc-header">
+  <a id="doc-back" href="/dashboard.html" aria-label="Back to Workspace" title="Back to Workspace">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+  </a>
+  <div class="doc-brand" title="Luqtech Document Designer V2.4">LUQTECH</div>
+  <div class="doc-heading">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8m-8 4h8"/></svg>
+    <h1 id="doc-name" aria-describedby="doc-access">Document</h1>
+  </div>
+  <span id="doc-state" role="status" aria-live="polite">Loading…</span>
+  <button id="doc-quick-save" type="button" disabled aria-label="Quick save document (Ctrl+S)" title="Save document (Ctrl+S)">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2zM7 3v6h10V3M7 21v-8h10v8"/></svg>
+  </button>
+</header>
+<main id="doc-app" aria-busy="true">
+  <section class="doc-ribbon" aria-label="Document tools">
+    <nav class="doc-tabs" aria-label="Ribbon">
+      <button data-tab="file" aria-pressed="false">File</button>
+      <button data-tab="home" aria-pressed="false">Home</button>
+      <button data-tab="layout" aria-pressed="true">Layout</button>
+      <button data-tab="insert" aria-pressed="false">Insert</button>
+      <button data-tab="fields" aria-pressed="false">Fields</button>
+      <button data-tab="design" aria-pressed="false">Design</button>
+      <button data-tab="view" aria-pressed="false">View</button>
+    </nav>
+    <div class="doc-tools doc-file-tools" data-panel="file" hidden>
+      <div class="tool-group">
+        <button id="doc-save" type="button" class="primary" disabled>Save document <kbd>Ctrl+S</kbd></button>
+        <button id="publish-form" type="button" disabled>Save as Form</button>
+        <button id="naming-rule" type="button" disabled>Naming Rules…</button><span id="naming-rule-status">Default naming</span>
+        <button id="form-permissions" type="button" disabled>Form Permissions…</button>
+      </div>
+      <p id="doc-access">Opening document…</p>
+    </div>
+    <div class="doc-tools" data-panel="home" hidden>
+      <div class="tool-group"><strong>Font</strong><label>Font family<select id="font-family" data-format disabled><option>Cambria</option><option>Arial</option><option>Calibri</option><option>Times New Roman</option><option>Georgia</option><option>Verdana</option><option>Tahoma</option></select></label><label>Size (pt)<select id="font-size" data-format disabled><option>8</option><option>9</option><option>10</option><option>11</option><option selected>12</option><option>14</option><option>16</option><option>18</option><option>20</option><option>24</option><option>28</option><option>36</option><option>48</option></select></label>
+        <button type="button" data-command="bold" data-format disabled aria-label="Bold" title="Bold"><b>B</b></button><button type="button" data-command="italic" data-format disabled aria-label="Italic" title="Italic"><i>I</i></button><button type="button" data-command="underline" data-format disabled aria-label="Underline" title="Underline"><u>U</u></button>
+      </div>
+      <div class="tool-group"><strong>Paragraph</strong><button data-command="justifyLeft" data-format disabled>Left</button><button data-command="justifyCenter" data-format disabled>Center</button><button data-command="justifyRight" data-format disabled>Right</button><button data-command="justifyFull" data-format disabled>Justify</button></div>
+      <div class="tool-group"><strong>Text</strong><button id="doc-body-focus">Edit body</button><button id="doc-select-all">Select body content</button></div>
+    </div>
+    <div class="doc-tools" data-panel="layout">
+      <div class="tool-group"><strong>Page setup</strong><label>Paper size <select id="paper" data-setting disabled><option>A3</option><option selected>A4</option><option>A5</option><option>Letter</option><option>Legal</option></select></label><label>Orientation <select id="orientation" data-setting disabled><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label></div>
+      <div class="tool-group"><strong>Margins (mm)</strong><div class="margin-grid">
+        <label>Top <input type="number" id="top" min="0" max="200" step=".1" value="25.4" data-setting disabled></label>
+        <label>Bottom <input type="number" id="bottom" min="0" max="200" step=".1" value="25.4" data-setting disabled></label>
+        <label>Left <input type="number" id="left" min="0" max="200" step=".1" value="25.4" data-setting disabled></label>
+        <label>Right <input type="number" id="right" min="0" max="200" step=".1" value="25.4" data-setting disabled></label>
+      </div><button id="reset-margins" data-setting disabled>Normal margins</button></div>
+      <div class="tool-group"><strong>Header &amp; footer</strong><label>Header mode<select id="header-mode" data-setting disabled><option value="auto">Auto fit content</option><option value="fixed">Fixed height</option></select></label><label>Height (mm)<input id="header-height" type="number" min="5" max="200" step=".1" value="21.4" data-setting disabled></label><label>Footer mode<select id="footer-mode" data-setting disabled><option value="auto">Auto fit content</option><option value="fixed">Fixed height</option></select></label><label>Height (mm)<input id="footer-height" type="number" min="5" max="200" step=".1" value="21.4" data-setting disabled></label></div>
+      <div class="tool-group"><strong>Region spacing</strong><label>Header gap (mm)<input id="header-gap" type="number" min="0" max="15" step=".1" value="2" data-setting disabled></label><label>Footer gap (mm)<input id="footer-gap" type="number" min="0" max="15" step=".1" value="2" data-setting disabled></label><label>Body spacing<select id="region-spacing" data-setting disabled title="Respect margins: keeps the body margins. Near body aligns the header/footer to their requested gaps. Fit body to regions: use header/footer height plus gap instead of top/bottom body margins."><option value="margins">Respect margins</option><option value="compact">Fit body to regions</option></select></label><label>Header position<select id="header-position" data-setting disabled title="Near body: keep header height and top margin; move header down to the requested gap. Page edge: keep the original header position."><option value="body">Near body</option><option value="edge">Page edge</option></select></label><label>Footer position<select id="footer-position" data-setting disabled title="Near body: spare bottom-margin space stays below footer text. Bottom edge: original anchored position."><option value="body">Near body</option><option value="edge">Bottom edge</option></select></label><span id="region-gap-summary" title="Space between region boundaries, not unused body space."></span></div>
+    </div>
+    <div class="doc-tools" data-panel="insert" hidden>
+      <div class="tool-group"><strong>Header and footer</strong><label class="check"><input id="header-enabled" type="checkbox" data-setting disabled checked> Header</label><label class="check"><input id="footer-enabled" type="checkbox" data-setting disabled checked> Footer</label><span>Click inside the page to enter text. Hiding a region retains its content.</span></div>
+      <div class="tool-group image-tools"><strong>Pictures</strong><label>Insert into <select id="image-region" data-image-control disabled><option value="body">Body</option><option value="header">Header</option><option value="footer">Footer</option></select></label><button id="insert-image" data-image-control disabled>Insert picture…</button><input id="image-input" type="file" accept="image/png,image/jpeg,image/webp" hidden><label>Width (mm) <input type="number" id="image-width" min="5" max="400" step=".1" disabled placeholder="—"></label><button id="crop-image" disabled>Crop picture…</button><button id="remove-image" disabled>Remove picture</button><span>Select a picture; drag its corner to resize.</span></div>
+      <div class="tool-group"><strong>Table</strong><label>Rows<input id="table-rows" data-insert type="number" min="1" max="20" value="3" disabled></label><label>Columns<input id="table-cols" data-insert type="number" min="1" max="13" value="3" disabled></label><button id="insert-table" data-insert disabled>Insert table</button><button id="add-row" data-table disabled>+ Row</button><button id="add-col" data-table disabled>+ Column</button><button id="remove-row" data-table disabled>Remove row</button><button id="remove-col" data-table disabled>Remove column</button><button id="remove-table" data-table disabled>Remove table</button><button id="merge-cells" data-table disabled>Merge cells</button><button id="split-cells" data-table disabled title="Unmerge or split one cell into two columns">Split cells</button><button id="split-rows" data-table disabled title="Unmerge or split one cell into two rows">Split into rows</button><button id="split-custom" data-table disabled>Split custom…</button><button id="distribute-cols" data-table disabled title="Shift+click aligned cells to equalize their visible widths">Distribute columns</button><button id="distribute-rows" data-table disabled title="Shift+click cells in multiple rows to equalize row height">Distribute rows</button><button id="draw-table-cut" data-insert aria-pressed="false" disabled>✎ Draw divider</button><span>Shift+click to select; draw across cells; Alt+drag to bypass snap.</span></div>
+    </div>
+    <div class="doc-tools" data-panel="fields" hidden>
+      <div class="tool-group smart-field-tools"><strong>Insert field</strong>
+      <button id="insert-field" data-insert disabled>Text</button><button data-smart-insert="longtext" data-insert disabled>Long text</button><button data-smart-insert="number" data-insert disabled>Number</button><button data-smart-insert="date" data-insert disabled>Date</button><button data-smart-insert="dropdown" data-insert disabled>Dropdown</button><button data-smart-insert="checkbox" data-insert disabled>Checkbox</button><button data-smart-insert="radio" data-insert disabled>Radio Button</button><button id="insert-image-field" data-insert disabled>Image</button><button data-smart-insert="signature" data-insert disabled>Signature</button><button data-smart-insert="user" data-insert disabled>Signer Details</button><button data-smart-insert="system" data-insert disabled>System Field</button><button data-smart-insert="formula" data-insert disabled>Formula</button></div>
+      <button id="preview-form" disabled>Preview fill form</button>
+      <span>Click a field to edit its settings.</span>
+    </div>
+    <div class="doc-tools" data-panel="design" hidden>
+      <div class="tool-group border-tools"><strong>Table borders</strong>
+        <button type="button" id="border-top" data-table data-border="top" disabled title="Toggle top border">Top</button>
+        <button type="button" id="border-right" data-table data-border="right" disabled title="Toggle right border">Right</button>
+        <button type="button" id="border-bottom" data-table data-border="bottom" disabled title="Toggle bottom border">Bottom</button>
+        <button type="button" id="border-left" data-table data-border="left" disabled title="Toggle left border">Left</button>
+        <button type="button" id="border-all" data-table data-border="all" disabled>All borders</button>
+        <button type="button" id="border-none" data-table data-border="none" disabled>No borders</button>
+        <button type="button" id="border-outside" data-table data-border="outside" disabled title="Toggle outside edges">Outside</button>
+        <button type="button" id="border-inside" data-table data-border="inside" disabled title="Toggle inside edges">Inside</button>
+        <span>Select a cell or Shift+click a range. Faint dashed lines are guides only.</span>
+      </div>
+    </div>
+    <div class="doc-tools" data-panel="view" hidden>
+      <div class="tool-group"><strong>Page view</strong><label class="check"><input id="guides" type="checkbox" checked> Margin guides</label><label>Zoom <select id="zoom"><option value=".25">25%</option><option value=".5">50%</option><option value=".75">75%</option><option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option><option id="zoom-custom" hidden>Custom</option></select></label><button id="fit">Fit width</button></div>
+    </div>
+    <p id="doc-error" role="alert" hidden></p>
+  </section>
+  <section id="doc-canvas" aria-label="Document page">
+    <div id="paper-wrap"><article id="doc-paper" aria-label="Page 1" class="guides">
+      <div id="header-region" class="region" aria-label="Header region"><div id="header-text" class="doc-editor" contenteditable="false" role="textbox" aria-multiline="true" aria-label="Header content" spellcheck="true" data-placeholder="Header"></div></div>
+      <div id="body-region" class="region" aria-label="Body region"><div id="body-text" class="doc-editor" contenteditable="false" role="textbox" aria-multiline="true" aria-label="Body content" spellcheck="true" data-placeholder="Start writing here…"></div></div>
+      <div id="footer-region" class="region" aria-label="Footer region"><div id="footer-text" class="doc-editor" contenteditable="false" role="textbox" aria-multiline="true" aria-label="Footer content" spellcheck="true" data-placeholder="Footer"></div></div>
+    </article></div>
+  </section>
+  <footer class="doc-footer"><span id="page-count">Page 1 of 1</span><span id="paper-info">A4 · 210 × 297 mm</span><span id="word-count">0 words</span><span id="overflow" hidden>Content extends beyond the visible page — scroll to edit.</span><div class="doc-zoom-controls" role="group" aria-label="Page zoom"><button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button><input type="range" id="zoom-slider" min="25" max="200" step="1" value="100" aria-label="Document zoom percentage" title="Document zoom (Ctrl+Scroll)"><button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" id="zoom-info" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button></div></footer>
+</main>
+<dialog id="naming-dialog" aria-labelledby="naming-title"><form id="naming-settings" novalidate>
+<div class="naming-header"><h2 id="naming-title">Document Naming Rules</h2><p>Configure the naming pattern inherited by published forms.</p></div>
+<label class="naming-enable"><input type="checkbox" id="naming-enabled"> Use custom naming rule</label>
+<div class="naming-preview-box"><label for="naming-preview">Example filename (without extension)</label><output id="naming-preview" aria-live="polite">Report - 001</output><p id="naming-preview-hint" class="naming-hint"></p></div>
+<div id="naming-custom-controls"><div id="naming-components"></div>
+<div class="naming-add-row"><label for="naming-add-type">Add component</label><select id="naming-add-type"></select><button type="button" id="naming-add">+ Add</button></div>
+<p id="naming-source-status" class="naming-hint" role="status"></p></div>
+<p class="naming-phase-note">Names are allocated on the first successful save / sign or new output. Field values from your account and form may be visible in the generated filename. Printed System Fields will be added in the next phase.</p>
+<p id="naming-rule-error" role="alert"></p>
+<div class="naming-actions"><button type="button" id="naming-cancel">Cancel</button><button id="naming-apply" class="primary">Apply rule</button></div>
+</form></dialog>
+<dialog id="form-access-dialog" aria-labelledby="form-access-title">
+<form id="form-access-settings" novalidate>
+<div class="naming-header"><h2 id="form-access-title">Form Permissions</h2><p>Control who can fill and save, and who can export PDF, independently of Workspace Manage.</p></div>
+<div id="form-access-rules"></div>
+<p class="field-hint">Users must still be able to view the form and its output folder. Staff can edit their own unsigned records only; managers retain record management subject to the selected rules. Signature assignments and approval remain separate.</p>
+<p class="field-hint">Save the document and publish a new form to apply changes. Previously published forms keep their original permissions.</p>
+<p id="form-access-error" role="alert"></p>
+<div class="naming-actions"><button type="button" id="form-access-cancel">Cancel</button><button id="form-access-apply" class="primary">Apply permissions</button></div>
+</form></dialog>
+<dialog id="publish-dialog"><form id="publish-settings">
+<h2>Save as Luqtech Form</h2>
+<p>Publish an independent copy of the saved design. Answers start empty.</p>
+<p id="publish-naming-hint" class="field-hint" hidden>Custom naming rule will be copied with the template. The template keeps its chosen name; the filled record receives a document number.</p>
+<p id="publish-access-hint" class="field-hint"></p>
+<label>File name<input id="publish-name" maxlength="170" required> .lqform</label>
+<label>Form destination folder<select id="publish-folder" required></select></label>
+<fieldset class="output-settings"><legend>Output settings</legend>
+<p id="publish-signature-hint" class="field-hint" hidden>Signature forms save a form record before PDF export. Create new copy is recommended for reusable inspection templates. The first signature locks that record’s answers.</p>
+<label>Output file format<select id="publish-format"><option value="lqform">Luqtech Form (.lqform)</option><option value="pdf">PDF Document (.pdf)</option></select></label>
+<label>Save behaviour<select id="publish-mode"><option value="update">Update existing form</option><option value="copy">Create new copy every time</option></select></label>
+<p id="publish-access-mode-note" class="field-hint"></p>
+<div id="publish-output-section" hidden>
+<label>Output destination folder<select id="publish-output-folder"></select></label>
+<p id="publish-output-naming-help">New files use the form name with a numbered suffix, for example Report - 001.pdf.</p>
+</div>
+</fieldset>
+<p id="publish-error" role="alert"></p>
+<button type="button" id="publish-cancel">Cancel</button><button id="publish-confirm" class="primary" disabled>Save Form</button>
+</form></dialog>
+<dialog id="field-dialog"><form id="field-settings">
+<h2 id="field-heading">Text field</h2><label>Field type<select id="field-kind"><option value="text">Text</option><option value="longtext">Long text</option><option value="number">Number</option><option value="date">Date</option><option value="dropdown">Dropdown</option><option value="checkbox">Checkbox</option><option value="radio">Radio Button Group</option><option value="image">Image</option><option value="signature">Signature</option><option value="user">Signer Details</option><option value="formula">Formula</option><option value="system">System Field</option></select></label><label>Field name<input id="field-name" maxlength="80" required></label>
+<label id="field-placeholder-label">Placeholder<input id="field-placeholder" maxlength="160"></label>
+<div id="system-settings" hidden><label>System value<select id="system-source"><option value="document_number">Document Number</option></select></label><p class="field-hint">Automatically uses the official filename without its extension. Read-only; assigned by Naming Rules on save or sign. Configure custom Naming Rules before publishing.</p></div>
+<label>Field alignment<select id="field-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
+<p id="field-align-hint" class="field-hint"></p>
+<div id="longtext-settings" hidden><label>Minimum lines<input id="field-lines" type="number" min="1" max="10" step="1" value="3"></label></div>
+<div id="number-settings" hidden><div class="field-two"><label>Minimum (optional)<input id="field-min" type="number" step="any"></label><label>Maximum (optional)<input id="field-max" type="number" step="any"></label></div></div>
+<div id="checkbox-settings" hidden><label><input type="checkbox" id="field-checkbox-label"> Show field name beside checkbox</label><p class="field-hint">Leave unchecked for a standalone tick box. Each checkbox is independent.</p></div>
+<div id="dropdown-settings" hidden><label>Options (one per line)<textarea id="field-options" rows="5" maxlength="3700" placeholder="Accept&#10;Reject&#10;Pending"></textarea></label><p id="radio-hint" class="field-hint" hidden>Enter 2–30 unique options. Users can select only one. Options appear on separate lines as tick boxes in the form and PDF.</p></div>
+<div id="formula-settings" hidden>
+<label>Reference field<select id="formula-reference"></select></label><button type="button" id="formula-insert">Insert field</button>
+<label>Formula<textarea id="field-expression" rows="3" maxlength="1000" placeholder="[Batch Qty] * 10 / 100"></textarea></label>
+<div class="formula-functions"><button type="button" data-formula-function="IF" title="IF(condition, value if true, value if false)">IF</button> <button type="button" data-formula-function="SUM" title="SUM(value, value, …)">SUM</button> <button type="button" data-formula-function="AVERAGE" title="AVERAGE(value, value, …)">AVERAGE</button></div>
+<p class="field-hint">Examples: IF([Batch Qty] &gt;= 100, "PASS", "FAIL"), SUM([Qty A], [Qty B]), AVERAGE([Reading 1], [Reading 2]). Use commas and comparisons =, &lt;&gt;, &lt;, &gt;, &lt;=, &gt;=. Text goes in double quotes. SUM and AVERAGE wait until all their numeric inputs are filled; IF evaluates only its chosen result.</p>
+<div class="field-two"><label>Rounding<select id="field-rounding"><option value="none">None</option><option value="nearest">Nearest</option><option value="up">Up (away from zero)</option><option value="down">Down (toward zero)</option></select></label><label>Decimal places<input id="field-decimals" type="number" min="0" max="6" step="1" value="0"></label></div></div>
+<div id="signature-settings" hidden>
+<div class="field-two"><label>Width (mm)<input id="signature-width" type="number" min="5" max="200" step="0.1" value="40"></label><label>Signature image height (mm)<input id="signature-height" type="number" min="5" max="200" step="0.1" value="12"></label></div>
+<label><input type="checkbox" id="signature-name" checked> Print signer name</label>
+<label><input type="checkbox" id="signature-date" checked> Print date &amp; time (MYT)</label>
+<label><input type="checkbox" id="signature-distinct"> Require a different signer from other signature fields</label>
+<label>Authorized signers<select id="signature-mode"><option value="manage">Any user with Workspace Manage permission</option><option value="members">Specific company members</option></select></label>
+<div id="signature-member-settings" hidden>
+<p class="field-hint">Select up to 20 members. Only selected accounts can sign, even if another user is an administrator. Each selected member must be able to view the record's folder.</p>
+<div id="signature-selected" class="signature-member-list" aria-label="Selected authorized members"></div>
+<label for="signature-member-search">Find company member</label>
+<div class="signature-search-row"><input id="signature-member-search" maxlength="80" placeholder="Name or Luqtech User ID"><button type="button" id="signature-member-find">Search</button></div>
+<p id="signature-member-status" class="field-hint" role="status"></p>
+<div id="signature-member-results" class="signature-member-list" aria-label="Available company members"></div>
+</div>
+<label>Require signature before this field<select id="signature-prerequisite"><option value="">No prerequisite</option></select></label>
+<p class="field-hint">Choose Checked by for Confirmed by if checking must happen first. The order is enforced by the server.</p>
+<p class="field-hint">Users sign with their own My Signature. The first signature saves and locks the inspection answers. Copy/PDF templates create a form record first; export PDF from that record after signing.</p></div>
+<div id="user-settings" hidden><label>Linked signature<select id="signature-reference" required></select></label><label>Show<select id="signer-property"><option value="name">Signer name</option><option value="position">Profile job title</option><option value="user_id">User ID</option><option value="signed_at">Signed date &amp; time</option></select></label><p class="field-hint">Automatically filled from the saved signature record. Cannot be edited by the person filling the form.</p></div>
+<div id="image-field-size" hidden><label>Width (mm)<input id="field-width" type="number" min="5" max="200" step="0.1" value="80"></label><label>Height (mm)<input id="field-height" type="number" min="5" max="200" step="0.1" value="45"></label></div><label id="field-required-label"><input type="checkbox" id="field-required"> Required</label>
+<p id="field-error" role="alert" hidden></p><button type="button" id="delete-field">Remove field</button>
+<button type="button" id="cancel-field">Cancel</button><button>Apply</button>
+</form></dialog>
+<dialog id="crop-dialog"><form id="crop-settings"><h2>Crop picture</h2><p>Drag across the image to choose the area to keep, or adjust the edges (%).</p><div id="crop-preview"><img id="crop-source" alt="Picture to crop"><div id="crop-box"></div></div><div class="crop-values"><label>Left <input id="crop-left" type="number" min="0" max="95" value="0"></label><label>Top <input id="crop-top" type="number" min="0" max="95" value="0"></label><label>Right <input id="crop-right" type="number" min="0" max="95" value="0"></label><label>Bottom <input id="crop-bottom" type="number" min="0" max="95" value="0"></label></div><p id="crop-error" role="alert"></p><button type="button" id="crop-cancel">Cancel</button><button id="crop-apply">Apply crop</button></form></dialog><dialog id="split-dialog"><form id="split-settings"><h2>Split selected cell</h2><label>Direction<select id="split-axis"><option value="col">Columns</option><option value="row">Rows</option></select></label><label>Number of cells<input id="split-count" type="number" min="2" max="13" step="1" value="2" required></label><button type="button" id="split-cancel">Cancel</button><button>Split</button></form></dialog><dialog id="fill-preview"><form id="preview-fields"><header><strong>Fill form preview</strong>
+<span>Answers are temporary.</span><button>Check required fields</button>
+<button type="button" id="close-preview">Close</button><output id="preview-result"></output></header>
+<div id="preview-page"></div></form></dialog>
+<script src="/js/session_monitor.js?v=1"></script>
+<script src="/js/document_smart.js?v=7"></script>
+<script src="/js/document_naming.js?v=3"></script>
+<script src="/js/document_rich.js?v=3.7"></script>
+<script src="/js/document_naming_designer.js?v=3"></script>
+<script src="/js/document_pages.js?v=2.8"></script><script src="/js/form_smart_field.js?v=5"></script><script src="/js/form_image_field.js?v=2.4"></script><script src="/js/form_signature_field.js?v=3"></script><script src="/js/document_form_access.js?v=1"></script><script src="/js/document_form_access_designer.js?v=1"></script><script src="/js/document.js?v=3.7"></script>
+</body>
+</html>

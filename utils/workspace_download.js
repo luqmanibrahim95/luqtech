@@ -8,6 +8,7 @@ const {Readable}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const access=require('../routes/workspace_access');
 const {isFlowchart,readStoredDiagram}=require('./flowchart');
+const {isDocument,readStoredDocument}=require('./document');
 const {MAX_FOLDERS,MAX_ITEMS,MAX_BYTES}=require('./workspace_folder_copy');
 const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
@@ -17,8 +18,8 @@ function validateSelection(origin,body){
   const entries=body?.entries;
   if(body?.self_folder===true&&(!Array.isArray(entries)||entries.length!==1||entries[0]?.type!=='folder'||entries[0]?.id!==origin))fail(400,'Invalid root folder selection.');
   if(!validId(origin)||!Array.isArray(entries)||!entries.length||entries.length>MAX_ITEMS||
-     entries.some(e=>!e||!validId(e.id)||!['folder','file','note','flowchart'].includes(e.type)||typeof e.expected_name!=='string'||!e.expected_name.length||e.expected_name.length>180)||
-     new Set(entries.map(e=>(['folder','flowchart'].includes(e.type)?'menu':'item')+':'+e.id)).size!==entries.length)
+     entries.some(e=>!e||!validId(e.id)||!['folder','file','note','flowchart','document'].includes(e.type)||typeof e.expected_name!=='string'||!e.expected_name.length||e.expected_name.length>180)||
+     new Set(entries.map(e=>(['folder','flowchart','document'].includes(e.type)?'menu':'item')+':'+e.id)).size!==entries.length)
     fail(400,'Invalid download selection. Refresh and try again.');
   return entries;
 }
@@ -66,7 +67,7 @@ async function planDownload(db,user,origin,body,storage,signal){
   const children=new Map();
   for(const m of rows){const k=String(m.parent_id);if(!children.has(k))children.set(k,[]);children.get(k).push(m);}
   const paths=[],folders=new Map(),usedByParent=new Map(),seenItems=new Set(),itemSnapshots=[],chartEntries=[],chartSnapshots=[];
-  const chartAllowed=m=>isFlowchart(m)&&access.treeVisible(ctx,m,map);
+  const chartAllowed=m=>(isFlowchart(m)||isDocument(m))&&access.treeVisible(ctx,m,map);
   let bytes=0,itemCount=0;
   const names=parent=>{if(!usedByParent.has(parent))usedByParent.set(parent,new Set());return usedByParent.get(parent);};
   const add=(name,data)=>{if(Buffer.byteLength(name)>4096)fail(413,'Archive path is too long. Download a smaller subtree.');paths.push({name:Buffer.from(name,'utf8'),...data,dos:dosStamp(data.modified)});};
@@ -115,9 +116,9 @@ async function planDownload(db,user,origin,body,storage,signal){
     bytes+=data.size;if(bytes>MAX_BYTES)fail(413,'Download exceeds the 250 MiB limit. Select fewer items.');
     add(name,data);
   }
-  for(const e of entries.filter(e=>e.type==='flowchart')){
+  for(const e of entries.filter(e=>e.type==='flowchart'||e.type==='document')){
     const m=map.get(String(e.id));
-    if(!chartAllowed(m)||!same(m.parent_id,origin))fail(404,'Selected flowchart not found or access denied.');
+    if(!chartAllowed(m)||(e.type==='document'?!isDocument(m):!isFlowchart(m))||!same(m.parent_id,origin))fail(404,'Selected flowchart not found or access denied.');
     if(m.menu_name!==e.expected_name)fail(409,'Selection changed. Refresh and try again.');
     chartEntries.push({menu:m,prefix:''});
   }
@@ -144,12 +145,13 @@ async function planDownload(db,user,origin,body,storage,signal){
   for(const {menu,prefix} of chartEntries){
     check();
     if(++itemCount>MAX_ITEMS)fail(413,'Download exceeds the 1,000-item limit.');
-    const [[row]]=await db.query('SELECT diagram_json,revision,updated_at FROM workspace_flowcharts WHERE menu_id=?',[menu.id]);
+    const doc=isDocument(menu);
+    const [[row]]=await db.query(doc?'SELECT document_json,revision,updated_at FROM workspace_documents WHERE menu_id=?':'SELECT diagram_json,revision,updated_at FROM workspace_flowcharts WHERE menu_id=?',[menu.id]);
     if(!row)fail(409,'Flowchart data missing. Download cancelled.');
-    const buffer=Buffer.from(JSON.stringify(readStoredDiagram(row.diagram_json)),'utf8');
+    const buffer=Buffer.from(JSON.stringify(doc?readStoredDocument(row.document_json):readStoredDiagram(row.diagram_json)),'utf8');
     bytes+=buffer.length;if(bytes>MAX_BYTES)fail(413,'Download exceeds the 250 MiB limit.');
-    chartSnapshots.push({id:menu.id,parent_id:menu.parent_id,menu_name:menu.menu_name,revision:Number(row.revision)});
-    add(prefix+uniqueName(menu.menu_name+'.flowchart.json',names(prefix),true),{buffer,size:buffer.length,modified:row.updated_at});
+    chartSnapshots.push({id:menu.id,parent_id:menu.parent_id,menu_name:menu.menu_name,revision:Number(row.revision),...(doc?{document:true}:{})});
+    add(prefix+uniqueName(menu.menu_name+(doc?'.document.json':'.flowchart.json'),names(prefix),true),{buffer,size:buffer.length,modified:row.updated_at});
   }
   check();return {entries:paths,filename:archiveName(entries),length:zipLength(paths),
     folders:[source,...[...folders.values()].map(f=>f.folder).filter(m=>!same(m.id,source.id))].map(m=>({id:m.id,parent_id:m.parent_id,menu_name:m.menu_name,menu_scope:m.menu_scope,company_id:m.company_id,user_id:m.user_id})),
@@ -169,9 +171,9 @@ async function verifyPlanAccess(db,user,plan,signal){
   for(const previous of plan.charts||[]){
     signal?.throwIfAborted();
     const latest=map.get(String(previous.id));
-    if(!isFlowchart(latest)||!access.treeVisible(ctx,latest,map)||!equalNullable(latest.parent_id,previous.parent_id)||latest.menu_name!==previous.menu_name)
+    if((previous.document?!isDocument(latest):!isFlowchart(latest))||!access.treeVisible(ctx,latest,map)||!equalNullable(latest.parent_id,previous.parent_id)||latest.menu_name!==previous.menu_name)
       fail(409,'Flowchart access or location changed. Refresh and try again.');
-    const [[row]]=await db.query('SELECT revision FROM workspace_flowcharts WHERE menu_id=?',[previous.id]);
+    const [[row]]=await db.query(previous.document?'SELECT revision FROM workspace_documents WHERE menu_id=?':'SELECT revision FROM workspace_flowcharts WHERE menu_id=?',[previous.id]);
     if(!row||Number(row.revision)!==previous.revision)fail(409,'Flowchart changed. Refresh and try again.');
   }
   if(plan.items.length){

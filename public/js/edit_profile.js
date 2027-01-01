@@ -64,7 +64,7 @@
         status: profile.status || identity.status || 'inactive',
         email_verified: profile.email_verified ?? identity.email_verified ?? false
       };
-      renderProfile(panel, mergedProfile);
+      renderProfile(panel, mergedProfile, identityResponse.ok && String(mergedProfile.id) === String(identity.id) ? identityResult.session?.sessionMarker : null);
       if (mergedProfile.company_id) window.luqCustomFields?.mountProfile(panel.querySelector('.cf-profile'));
     } catch (error) {
       if (!panel.isConnected) return;
@@ -72,7 +72,7 @@
     }
   };
 
-  function renderProfile(panel, profile) {
+  function renderProfile(panel, profile, sessionMarker) {
     const name = profile.fullname ||
       `${profile.first_name || ''} ${profile.last_name || ''}`.trim() ||
       'Luqtech User';
@@ -125,6 +125,7 @@
         <nav class="profile-tabs" aria-label="Profile sections">
           <button type="button" class="profile-tab is-current" data-profile-tab="details">Personal & Company</button>
           <button type="button" class="profile-tab" data-profile-tab="security">Account Security</button>
+          <button type="button" class="profile-tab" data-profile-tab="signature">My Signature</button>
           <button type="button" class="profile-tab" data-profile-tab="directory">User Directory</button>
         </nav>
 
@@ -176,6 +177,10 @@
           </div>
         </section>
 
+        <section class="profile-tab-panel" data-profile-panel="signature" hidden>
+          <div class="profile-signature"></div>
+        </section>
+
         <section class="profile-tab-panel" data-profile-panel="directory" hidden>
           <section class="profile-card">
             <div class="profile-card-heading"><div><h3>Company User Directory</h3><p>Cari rakan sekerja menggunakan User ID, nama atau email.</p></div><span class="profile-card-icon">⌕</span></div>
@@ -189,6 +194,7 @@
 
     bindAvatarFallback(panel.querySelector("#profileAvatarWrap img"), name, "profile-avatar-large");
     bindProfileEvents(profile);
+    window.LuqtechProfileSignature?.mount(panel.querySelector('.profile-signature'), panel.querySelector('[data-profile-tab=signature]'), sessionMarker);
     updateSidebarAvatar(name, picture);
   }
 

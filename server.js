@@ -61,6 +61,8 @@ const workspaceRoutes = require('./routes/workspace');
 app.use('/api', requestSecurity.sessionGuard);
 // Session status/activity are personal authentication APIs; no subscription check or Stripe call.
 app.use('/api', require('./routes/session').createSessionRouter(pool));
+// Personal signature storage, owner-only and independent of company billing.
+app.use('/api', require('./routes/user_signature').createUserSignatureRouter(require('path').join(__dirname,'storage','user-signatures')));
 app.use('/api', access.guard);
 app.get('/api/access/status', access.status);
 app.use('/api',moduleAccess.api);
@@ -79,6 +81,7 @@ app.use('/api/planning-projects', planningProjectRoutes);
 app.use('/api/planning-calendars', planningCalendarRoutes);
 app.use('/api/sidebar', sidebarRoutes);
 app.use('/api/workspace', workspaceRoutes);
+app.use('/api/documents', require('./routes/document').createDocumentRouter(pool));
 app.use('/api/flowcharts', require('./routes/flowchart').createFlowchartRouter(pool));
 
 // Do not disclose stack traces or database error details to browsers.

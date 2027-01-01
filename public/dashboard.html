@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="css/dashboard_style.css">
   <link rel="stylesheet" href="css/dashboard_v2.css?v=workspace-notes-upload-1.0">
   <link rel="stylesheet" href="css/planning.css?v=3">
-  <link rel="stylesheet" href="css/profile.css?v=2">
+  <link rel="stylesheet" href="css/profile.css?v=3">
   <link rel="stylesheet" href="css/company_members.css?v=1">
   <link rel="stylesheet" href="css/company_custom_fields.css?v=1">
   <link rel="stylesheet" href="css/company_info.css?v=1">
@@ -79,6 +79,7 @@
               <div class="custom-menu-dropdown" id="customMenuDropdown" hidden>
                 <button class="add-custom-menu" id="addCustomMenuBtn" type="button">＋ <span class="nav-label">Add Custom Menu</span></button>
                 <button class="add-custom-menu" id="addFlowchartBtn" type="button">⌘ <span class="nav-label">Add Flowchart</span></button>
+                <button class="add-custom-menu" id="addDocumentBtn" type="button">📄 <span class="nav-label">Add Document</span></button>
               </div>
             </div>
           </div>
@@ -161,7 +162,7 @@
           <section id="workspaceEditGeneral" class="workspace-edit-panel" role="tabpanel" aria-labelledby="workspaceEditGeneralTab" data-workspace-edit-panel="general">
             <label>Nama menu<input name="menu_name" maxlength="100" required placeholder="Contoh: Engineering" /></label>
             <div class="custom-menu-form-grid">
-              <label>Jenis menu<select name="menu_type" id="customMenuType"><option value="folder">Folder</option><option value="link">Link</option><option value="flowchart">Flowchart</option></select></label>
+              <label>Jenis menu<select name="menu_type" id="customMenuType"><option value="folder">Folder</option><option value="link">Link</option><option value="flowchart">Flowchart</option><option value="document">Document</option></select></label>
               <label>Ikon<select name="menu_icon"><option value="folder">📁 Folder</option><option value="briefcase">💼 Briefcase</option><option value="file-text">📄 Dokumen</option><option value="wrench">🔧 Engineering</option><option value="globe">🌐 Website</option><option value="book">📚 Buku</option><option value="layers">▤ Projek</option><option value="flowchart">⌘ Flowchart</option></select></label>
             </div>
             <label>Jenis pemilikan<select name="menu_scope" id="customMenuScope"><option value="personal">Personal – Saya sahaja</option></select></label>
@@ -214,7 +215,7 @@
   <!-- ✅ Script Section Dipindah ke Bawah -->
   <script src="js/session_monitor.js?v=1"></script>
   <script src="js/workspace_folder_picker.js?v=1"></script>
-  <script src="js/dashboard.js?v=workspace-notes-upload-1.0"></script>
+  <script src="js/dashboard.js?v=workspace-notes-upload-1.0-document-1.5"></script>
   <script src="js/access_management.js?v=workspace-cleanup-1.0"></script>
   <script src="js/stripe_billing.js?v=billing-mode-42b"></script>
   <script src="js/search_company.js"></script>
@@ -226,7 +227,8 @@
   <script src="js/company_custom_fields.js?v=1"></script>
   <script src="js/company_members.js?v=roles-1"></script>
   <script src="js/planning.js?v=roles-1"></script>
-  <script src="js/edit_profile.js?v=roles-1"></script>
+  <script src="js/profile_signature.js?v=1"></script>
+  <script src="js/edit_profile.js?v=signature-1"></script>
   <script src="js/org_chart.js"></script>
   <script src="js/department.js?v=3"></script>
 

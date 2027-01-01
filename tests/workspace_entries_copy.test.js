@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
+const {blankDocument}=require('../utils/document');
 const {copyName,sourceFileStat}=require('../utils/workspace_folder_copy');
 const {copyEntries,validateRequest}=require('../utils/workspace_entries_copy');
 const admin={id:1,company_id:5,is_admin:1,status:'active',email_verified:1};
@@ -23,15 +24,21 @@ async function fixture(t,opts={}){
   if(opts.restricted)rows[2]={...rows[2],permission_mode:'custom',manage_targets:'[1]'};
   if(opts.foreignChild)rows.push(folder(41,11,'Foreign',{company_id:6}));
   let items=[file(11,10,'Report.pdf','original.pdf'),note(12,10,'Note'),file(13,12,'Nested.pdf','nested.pdf')];
-  let diagrams=new Map();
+  let diagrams=new Map(),documents=new Map();
   if(opts.charts){
     rows.push(folder(51,10,'Inspection',{menu_type:'module',target_url:'/flowchart.html',menu_icon:'flowchart',permission_mode:'inherit'}));
     rows.push(folder(52,12,'Nested diagram',{menu_type:'module',target_url:'/flowchart.html',menu_icon:'flowchart',permission_mode:'inherit'}));
     diagrams.set(51,{diagram_json:Buffer.from(JSON.stringify({version:1,nodes:[],edges:[]})),revision:7});
     diagrams.set(52,{diagram_json:{version:1,nodes:[],edges:[]},revision:3});
   }
+  if(opts.documents){
+    rows.push(folder(61,10,'Inspection document',{menu_type:'module',target_url:'/document.html',menu_icon:'file-text',permission_mode:'inherit'}));
+    rows.push(folder(62,12,'Nested document',{menu_type:'module',target_url:'/document.html',menu_icon:'file-text',permission_mode:'inherit'}));
+    documents.set(61,{document_json:{...blankDocument(),body:'private text'},revision:7});
+    documents.set(62,{document_json:blankDocument(),revision:2});
+  }
   let snapshot,next=100,commits=0,rollbacks=0;
-  const db={async getConnection(){return this;},async beginTransaction(){snapshot=structuredClone({rows,items,diagrams});},async commit(){if(opts.commitFail)throw Error('uncertain');commits++;},async rollback(){rollbacks++;rows=snapshot.rows;items=snapshot.items;diagrams=snapshot.diagrams;},release(){},
+  const db={async getConnection(){return this;},async beginTransaction(){snapshot=structuredClone({rows,items,diagrams,documents});},async commit(){if(opts.commitFail)throw Error('uncertain');commits++;},async rollback(){rollbacks++;rows=snapshot.rows;items=snapshot.items;diagrams=snapshot.diagrams;documents=snapshot.documents;},release(){},
     async query(sql,a){
       if(sql.includes('FROM companies'))return [[{id:5}]];
       if(sql.includes("FROM users WHERE company_id"))return [[admin]];
@@ -48,6 +55,8 @@ async function fixture(t,opts={}){
         const fields=['company_id','user_id','parent_id','menu_scope','menu_name','menu_icon','menu_type','target_url','sort_order','access_visibility','access_targets','manage_mode','manage_targets','permission_mode'];
         const row={id:next++,is_active:1};fields.forEach((k,i)=>row[k]=a[i]);rows.push(row);return [{insertId:row.id}];
       }
+      if(sql.startsWith('SELECT document_json FROM workspace_documents'))return [[documents.get(a[0])].filter(Boolean)];
+      if(sql.startsWith('INSERT INTO workspace_documents')){documents.set(a[0],{document_json:JSON.parse(a[1]),revision:0});return [{affectedRows:1}];}
       if(sql.startsWith('SELECT diagram_json FROM workspace_flowcharts'))return [[diagrams.get(a[0])].filter(Boolean)];
       if(sql.startsWith('INSERT INTO workspace_flowcharts')){diagrams.set(a[0],{diagram_json:JSON.parse(a[1]),revision:0});return [{affectedRows:1}];}
       if(sql.startsWith('INSERT INTO workspace_items')){
@@ -58,7 +67,7 @@ async function fixture(t,opts={}){
       if(sql.startsWith('INSERT INTO luqtech_role_audit'))return [{}];
       throw Error('Unexpected SQL '+sql);
     }};
-  return {storage,db,rows:()=>rows,items:()=>items,diagrams:()=>diagrams,commits:()=>commits,rollbacks:()=>rollbacks};
+  return {storage,db,rows:()=>rows,items:()=>items,diagrams:()=>diagrams,documents:()=>documents,commits:()=>commits,rollbacks:()=>rollbacks};
 }
 test('Copy naming preserves extension and avoids stacked Copy suffixes, including case-insensitive collisions',()=>{
   const used=new Set(['clou','clou (copy)','clou (copy 2)']);
@@ -180,4 +189,68 @@ test('Sidebar root copy is location-bound, keeps policies and copies independent
   assert.equal(root.manage_targets,'[1,2]');
   assert.ok(f.items().filter(i=>i.item_name==='Report.pdf').every(i=>i.storage_path));
   assert.equal(new Set(f.items().filter(i=>i.item_name==='Report.pdf').map(i=>i.storage_path)).size,2);
+});
+
+test('Document copy preserves content and inherited permission, with independent revision and no type confusion',async t=>{
+ const f=await fixture(t,{documents:true});
+ const selected={source_folder_id:10,entries:[req(61,'document','Inspection document'),req(11,'folder','CLOU')]};
+ const result=await copyEntries(f.db,staff,10,selected,f.storage);
+ assert.equal(result.documents,2);assert.equal(result.folders,2);
+ const created=f.rows().find(r=>r.menu_name==='Inspection document (Copy)');
+ assert.equal(created.target_url,'/document.html');assert.equal(created.permission_mode,'inherit');
+ assert.notEqual(created.id,61);assert.deepEqual(f.documents().get(created.id),{document_json:{...blankDocument(),body:'private text'},revision:0});
+ assert.equal(f.documents().get(61).revision,7);
+ await assert.rejects(copyEntries(f.db,staff,30,selected,f.storage),{status:403});
+ await assert.rejects(copyEntries(f.db,staff,10,{source_folder_id:10,entries:[req(61,'flowchart','Inspection document')]},f.storage),{status:409});
+});
+
+test('Document with embedded image survives Workspace copy without an external file reference',async t=>{
+ const f=await fixture(t,{documents:true});
+ const C=require('../public/js/document_content'),{picture}=require('./document_image_fixture.cjs');
+ const old=f.documents().get(61).document_json;
+ const rich=C.serialize(old,C.insertImage(C.fromDocument(old),'body',0,3,picture()));
+ f.documents().get(61).document_json=rich;
+ const result=await copyEntries(f.db,staff,10,{source_folder_id:10,entries:[req(61,'document','Inspection document')]},f.storage);
+ assert.equal(result.documents,1);
+ const created=f.rows().find(r=>r.menu_name==='Inspection document (Copy)');
+ assert.deepEqual(f.documents().get(created.id).document_json,rich);
+ assert.equal(f.documents().get(created.id).revision,0);
+ assert.equal(f.documents().get(61).revision,7);
+});
+
+test('V1.2 rich text, table and existing image survive Workspace copy',async t=>{
+ const f=await fixture(t,{documents:true});
+ const R=require('../public/js/document_rich'),{picture}=require('./document_image_fixture.cjs');
+ const d=R.convert(f.documents().get(61).document_json);
+ const table=R.makeTable(1,2);
+ table.rows[0][0]=[{type:'paragraph',align:'center',runs:[{text:'Voltage',size:18,font:'Cambria',bold:true}]}];
+ table.rows[0][1]=[picture()];d.header=[table];d.headerMode='fixed';d.headerHeight=30;
+ f.documents().get(61).document_json=d;
+ const result=await copyEntries(f.db,staff,10,{source_folder_id:10,entries:[req(61,'document','Inspection document')]},f.storage);
+ assert.equal(result.documents,1);
+ const created=f.rows().find(r=>r.menu_name==='Inspection document (Copy)');
+ assert.deepEqual(f.documents().get(created.id).document_json,d);
+ assert.equal(f.documents().get(created.id).revision,0);
+ assert.equal(f.documents().get(61).revision,7);
+});
+
+test('Luqform copy is an independent file with the same MIME and exact contents',async t=>{
+ const f=await fixture(t),R=require('../public/js/document_rich'),F=require('../utils/luqform');
+ const d=R.convert(blankDocument());d.version=4;
+ d.body=[{type:'field',id:'f_title',name:'Title',placeholder:'',required:false}];
+ const bytes=Buffer.from(JSON.stringify(F.updateAnswers(F.snapshot(d),{f_title:'Before copy'})));
+ await fs.writeFile(path.join(f.storage,'original.lqform'),bytes);
+ f.items().push({...file(71,10,'Inspection.lqform','original.lqform'),mime_type:F.MIME,file_size:bytes.length});
+ await copyEntries(f.db,staff,20,{source_folder_id:10,entries:[req(71,'file','Inspection.lqform')]},f.storage);
+ const copied=f.items().find(i=>i.menu_id===20&&i.item_name==='Inspection.lqform');
+ assert.equal(copied.mime_type,F.MIME);assert.notEqual(copied.storage_path,'original.lqform');
+ assert.deepEqual(await fs.readFile(path.join(f.storage,copied.storage_path)),bytes);
+});
+
+test('Officially numbered files and folders containing them cannot create duplicate official identities',async t=>{
+ const f=await fixture(t);f.items()[0].document_number_id=77;f.items()[0].document_number_role='record';
+ await assert.rejects(copyEntries(f.db,staff,20,{source_folder_id:10,entries:[req(11,'file','Report.pdf')]},f.storage),{status:409});
+ delete f.items()[0].document_number_id;f.items().find(i=>i.id===13).document_number_id=78;
+ await assert.rejects(copyEntries(f.db,staff,20,{source_folder_id:10,entries:[req(11,'folder','CLOU')]},f.storage),{status:409});
+ assert.equal(f.items().length,3);
 });

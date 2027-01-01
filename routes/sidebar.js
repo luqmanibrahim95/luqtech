@@ -4,6 +4,8 @@ const router = express.Router();
 const pool = require('../db/db');
 const access = require('./workspace_access');
 const {MARKER,isFlowchart}=require('../utils/flowchart');
+const {MARKER:DOCUMENT_MARKER,isDocument,blankDocument}=require('../utils/document');
+const isNativeLeaf=m=>isFlowchart(m)||isDocument(m);
 const {isRetiredFormMenu,isRetiredTarget}=require('../utils/retired_workspace');
 const roles = require('../utils/company_roles');
 const {lockCompany}=require('../utils/billing_admins');
@@ -150,7 +152,8 @@ router.post('/add', async (req, res) => {
         }
 
         const creatingFlowchart=menu_type==='flowchart';
-        const finalType = creatingFlowchart?'module':(menu_type || 'module');
+        const creatingDocument=menu_type==='document';
+        const finalType = (creatingFlowchart||creatingDocument)?'module':(menu_type || 'module');
         const parentId = parent_id == null || parent_id === '' ? null : Number(parent_id);
 
         if (!['module', 'link', 'folder'].includes(finalType)) {
@@ -164,8 +167,9 @@ router.post('/add', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Folder induk tidak sah.' });
         }
 
-        const finalUrl = creatingFlowchart?MARKER:(target_url || null);
+        const finalUrl = creatingFlowchart?MARKER:creatingDocument?DOCUMENT_MARKER:(target_url || null);
         if(isRetiredTarget(finalUrl))return res.status(400).json({message:'This module has been retired.'});
+        if(!creatingDocument&&finalType==='module'&&finalUrl===DOCUMENT_MARKER)return res.status(400).json({success:false,message:'Use Add Document.'});
         if(!creatingFlowchart&&finalType==='module'&&finalUrl===MARKER)return res.status(400).json({success:false,message:'Use Add Flowchart.'});
         if (finalType === 'link' && !finalUrl) {
             return res.status(400).json({ success: false, message: 'Sila masukkan URL untuk menu Link.' });
@@ -187,10 +191,10 @@ router.post('/add', async (req, res) => {
         await c.beginTransaction();
         // Recheck current membership and permission inside the company transaction.
         // Content managers may add inherited folders, never configure company menus.
-        const actor=menu_scope==='company'?await lockCompanyActor(c,user):creatingFlowchart?(await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]))[0][0]:user;
-        if(creatingFlowchart&&!roles.eligible(actor))throw roles.error(403,'Current account access required.');
+        const actor=menu_scope==='company'?await lockCompanyActor(c,user):(creatingFlowchart||creatingDocument)?(await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]))[0][0]:user;
+        if((creatingFlowchart||creatingDocument)&&!roles.eligible(actor))throw roles.error(403,'Current account access required.');
         const delegated=menu_scope==='company'&&!roles.admin(actor);
-        if(delegated&&(parentId===null||finalType!=='folder')) {
+        if(delegated&&(parentId===null||(finalType!=='folder'&&!creatingDocument))) {
             throw roles.error(403,'Only administrators may create root company menus or company links/modules.');
         }
         if(delegated&&req.body.permission_mode!=null&&req.body.permission_mode!=='inherit'){
@@ -252,13 +256,14 @@ router.post('/add', async (req, res) => {
                 parentId,
                 menu_scope,
                 menu_name.trim(),
-                creatingFlowchart?'flowchart':(menu_icon || 'folder'),
+                creatingFlowchart?'flowchart':creatingDocument?'file-text':(menu_icon || 'folder'),
                 finalType,
                 finalUrl,
                 orderRows[0].next_order, ...cfg, ...mg, permissionMode
             ]
         );
 
+        if(creatingDocument)await c.query('INSERT INTO workspace_documents (menu_id,document_json,revision) VALUES (?,?,0)',[insert.insertId,JSON.stringify(blankDocument())]);
         if(creatingFlowchart)await c.query('INSERT INTO workspace_flowcharts (menu_id,diagram_json,revision) VALUES (?,?,0)',[insert.insertId,JSON.stringify({version:1,nodes:[],edges:[]})]);
         if(menu_scope==='company')await roles.audit(c,user.company_id,user.id,null,'workspace_permissions_created',{folder_id:insert.insertId,permission_mode:permissionMode,visibility:cfg[0],viewers:cfg[1],manage_mode:mg[0],managers:mg[1]});
         await c.commit();
@@ -421,7 +426,7 @@ router.put('/rename/:id', async(req,res)=>{
     if(!Number.isSafeInteger(id)||id<=0||typeof name!=='string'||!name.trim()||name.trim().length>100||
        Object.keys(req.body||{}).some(key=>key!=='menu_name'))throw roles.error(400,'Invalid folder name.');
     const [[initial]]=await pool.query('SELECT * FROM sidebar_menus WHERE id = ?',[id]);
-    if(!initial||(initial.menu_type!=='folder'&&!isFlowchart(initial)))throw roles.error(404,'Folder not found.');
+    if(!initial||(initial.menu_type!=='folder'&&!isNativeLeaf(initial)))throw roles.error(404,'Folder not found.');
     const company=initial.menu_scope==='company';
     if(company?!roles.same(user.company_id,initial.company_id):initial.menu_scope!=='personal'||!roles.same(user.id,initial.user_id))
       throw roles.error(403,'Manage permission required.');
@@ -430,10 +435,10 @@ router.put('/rename/:id', async(req,res)=>{
     if(company)actor=await lockCompanyActor(c,user);
     else {[[actor]]=await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]);if(!roles.eligible(actor))throw roles.error(403,'Account access required.');}
     const [[folder]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[id]);
-    if(!folder||(folder.menu_type!=='folder'&&!isFlowchart(folder))||Number(folder.is_active)!==1||folder.menu_scope!==initial.menu_scope||
+    if(!folder||(folder.menu_type!=='folder'&&!isNativeLeaf(folder))||Number(folder.is_active)!==1||folder.menu_scope!==initial.menu_scope||
        !await access.contentManageable(c,actor,id))throw roles.error(403,'Manage permission required.');
     await c.query('UPDATE sidebar_menus SET menu_name=? WHERE id=?',[name.trim(),id]);
-    if(company)await roles.audit(c,actor.company_id,actor.id,null,isFlowchart(folder)?'workspace_flowchart_renamed':'workspace_folder_renamed',{folder_id:id,previous:folder.menu_name,next:name.trim()});
+    if(company)await roles.audit(c,actor.company_id,actor.id,null,isDocument(folder)?'workspace_document_renamed':isFlowchart(folder)?'workspace_flowchart_renamed':'workspace_folder_renamed',{folder_id:id,previous:folder.menu_name,next:name.trim()});
     await c.commit();res.json({success:true});
   }catch(e){if(c)await c.rollback().catch(()=>{});res.status(e.status||500).json({success:false,message:e.status?e.message:'Unable to rename folder.'});}
   finally{if(c)c.release();}
@@ -472,6 +477,7 @@ router.post('/copy/:id',async(req,res)=>{
     if(items.length>MAX_ITEMS)throw roles.error(413,'Folder copy exceeds the 1000-item limit.');
     let bytes=0;
     for(const item of items){
+      if(item.document_number_id!=null)throw roles.error(409,'Officially numbered items cannot be duplicated. Create a new record from the template.');
       if(company?!roles.same(item.company_id,ownerId)||item.user_id!=null:!roles.same(item.user_id,ownerId)||item.company_id!=null)
         throw roles.error(409,'Invalid item ownership.');
       if(item.item_type==='file'){
@@ -588,9 +594,10 @@ router.put('/update/:id', async (req, res) => {
         }
 
         const finalType = menu_type || menu.menu_type;
-        const finalIcon = isFlowchart(menu)?'flowchart':(menu_icon || menu.menu_icon);
-        const finalUrl = isFlowchart(menu)?MARKER:(target_url === undefined ? menu.target_url : (target_url || null));
+        const finalIcon = isDocument(menu)?'file-text':isFlowchart(menu)?'flowchart':(menu_icon || menu.menu_icon);
+        const finalUrl = isDocument(menu)?DOCUMENT_MARKER:isFlowchart(menu)?MARKER:(target_url === undefined ? menu.target_url : (target_url || null));
         if(isRetiredTarget(finalUrl))return res.status(400).json({message:'This module has been retired.'});
+        if(!isDocument(menu)&&finalType==='module'&&finalUrl===DOCUMENT_MARKER)return res.status(400).json({message:'Use Add Document.'});
         if(!isFlowchart(menu)&&finalType==='module'&&finalUrl===MARKER)return res.status(400).json({message:'Use Add Flowchart.'});
 
         if (!['module', 'link', 'folder'].includes(finalType)) {
@@ -613,7 +620,7 @@ router.put('/update/:id', async (req, res) => {
 
         const scope=req.body.menu_scope||menu.menu_scope;
         if(!['personal','company'].includes(scope)|| (scope==='company'&&(!isAdmin(user)||!user.company_id)))return res.status(403).json({message:'Ownership not permitted'});
-        if(isFlowchart(menu)&&scope!==menu.menu_scope)return res.status(409).json({message:'Direct flowchart ownership transfer is not supported.'});
+        if(isNativeLeaf(menu)&&scope!==menu.menu_scope)return res.status(409).json({message:'Direct flowchart ownership transfer is not supported.'});
         if(finalType!==menu.menu_type)return res.status(400).json({message:'Menu type cannot change'});
         const c=await pool.getConnection();try{await c.beginTransaction();
         if(scope==='company'||menu.menu_scope==='company')await lockCurrentAdmin(c,user);
@@ -637,6 +644,11 @@ router.put('/update/:id', async (req, res) => {
                         seen.add(String(child.id));ids.push(child.id);
                     }
                 }
+                // Configured form policies are bound to their original Workspace scope.
+                // Prevent a transfer that would leave those records inaccessible; ordinary
+                // same-scope moves and legacy folder transfers keep their existing behavior.
+                const [formItems]=await c.query("SELECT * FROM workspace_items WHERE menu_id IN (?) AND mime_type=? FOR UPDATE",[ids,'application/vnd.luqtech.form+json']);
+                if(formItems.some(item=>item.form_access_json!=null))throw roles.error(409,'This folder contains forms with access permissions. Publish those forms in Company Workspace instead of transferring ownership.');
                 for(const id of ids){
                     await c.query("UPDATE workspace_items SET company_id=?,user_id=NULL WHERE menu_id=?",[user.company_id,id]);
                     if(String(id)!==String(menuId)) await c.query("UPDATE sidebar_menus SET menu_scope='company',company_id=?,user_id=NULL,access_targets='[]',access_visibility=CASE WHEN access_visibility='hidden' THEN 'hidden' ELSE 'all' END WHERE id=?",[user.company_id,id]);
@@ -735,18 +747,19 @@ router.delete('/delete/:id', async (req, res) => {
             });
         }
 
-        if(isFlowchart(rows[0])){
+        if(isNativeLeaf(rows[0])){
             const c=await pool.getConnection();
             try{
                 await c.beginTransaction();
                 const actor=rows[0].menu_scope==='company'?await lockCompanyActor(c,user):
                     (await c.query('SELECT id,company_id,is_admin,status,email_verified FROM users WHERE id=? FOR UPDATE',[user.id]))[0][0];
                 const [[locked]]=await c.query('SELECT * FROM sidebar_menus WHERE id=? FOR UPDATE',[menuId]);
-                if(!roles.eligible(actor)||!isFlowchart(locked)||!await access.manageable(c,actor,menuId))throw roles.error(403,'Manage permission required.');
+                if(!roles.eligible(actor)||!isNativeLeaf(locked)||locked.target_url!==rows[0].target_url||!await access.manageable(c,actor,menuId))throw roles.error(403,'Manage permission required.');
                 const [children]=await c.query('SELECT id FROM sidebar_menus WHERE parent_id=? LIMIT 1 FOR UPDATE',[menuId]);
                 const [items]=await c.query('SELECT id FROM workspace_items WHERE menu_id=? LIMIT 1 FOR UPDATE',[menuId]);
                 if(children.length||items.length)throw roles.error(409,'Flowchart menu is not empty.');
-                await c.query('DELETE FROM workspace_flowcharts WHERE menu_id=?',[menuId]);
+                if(isDocument(locked))await c.query('DELETE FROM workspace_documents WHERE menu_id=?',[menuId]);
+                else await c.query('DELETE FROM workspace_flowcharts WHERE menu_id=?',[menuId]);
                 await c.query('DELETE FROM sidebar_menus WHERE id=?',[menuId]);
                 await c.commit();
             }catch(e){await c.rollback().catch(()=>{});throw e;}finally{c.release();}
@@ -795,7 +808,7 @@ router.put('/move/:id', async (req, res) => {
             ? parseParent(req.body.expected_parent_id) : undefined;
         const [[initial]] = await pool.query('SELECT * FROM sidebar_menus WHERE id = ? AND is_active = 1', [menuId]);
         if (!initial || Number(initial.is_active) !== 1) throw roles.error(404, 'Folder asal tidak dijumpai.');
-        const chart = isFlowchart(initial);
+        const chart = isNativeLeaf(initial);
         if (initial.menu_type !== 'folder' && !chart) throw roles.error(400, 'Hanya folder atau flowchart boleh dipindahkan.');
         if (chart && expectedParent === undefined) throw roles.error(400, 'Lokasi asal flowchart diperlukan.');
         const company = initial.menu_scope === 'company';
@@ -824,7 +837,7 @@ router.put('/move/:id', async (req, res) => {
         );
         const map = new Map(rows.map(m => [String(m.id), m]));
         const source = map.get(String(menuId));
-        if (!source || (chart ? !isFlowchart(source) : source.menu_type !== 'folder') || Number(source.is_active) !== 1 ||
+        if (!source || (chart ? !isNativeLeaf(source)||source.target_url!==initial.target_url : source.menu_type !== 'folder') || Number(source.is_active) !== 1 ||
             !access.treeManage(actor, source, map))
             throw roles.error(403, 'Tiada kebenaran memindahkan folder ini.');
 
@@ -835,7 +848,7 @@ router.put('/move/:id', async (req, res) => {
                 const key = String(current.id);
                 if (key === String(forbiddenId))
                     throw roles.error(400, 'Folder tidak boleh dipindahkan ke dalam dirinya sendiri atau subfoldernya.');
-                if (seen.has(key) || (current.menu_type !== 'folder' && !(allowChartLeaf && current === folder && isFlowchart(current))) || Number(current.is_active) !== 1)
+                if (seen.has(key) || (current.menu_type !== 'folder' && !(allowChartLeaf && current === folder && isNativeLeaf(current))) || Number(current.is_active) !== 1)
                     throw roles.error(409, 'Struktur folder sedia ada tidak sah.');
                 seen.add(key);
                 if (current.parent_id == null) return;
@@ -900,12 +913,12 @@ router.put('/move/:id', async (req, res) => {
                 [parentId, order.next_order, menuId, scope, ownerId]
             );
         }
-        if (company) await roles.audit(c, actor.company_id, actor.id, null, chart ? 'workspace_flowchart_moved' : 'workspace_folder_moved', {
+        if (company) await roles.audit(c, actor.company_id, actor.id, null, isDocument(source)?'workspace_document_moved':chart ? 'workspace_flowchart_moved' : 'workspace_folder_moved', {
             ...(chart ? { flowchart_id: menuId } : { folder_id: menuId }), previous_parent_id: oldParent, parent_id: parentId,
             previous_permission_mode: source.permission_mode || 'custom', permission_mode: next.permission_mode || 'custom'
         });
         await c.commit();
-        return res.json({ success: true, message: chart ? 'Flowchart berjaya dipindahkan.' : 'Folder berjaya dipindahkan.' });
+        return res.json({ success: true, message: isDocument(source)?'Document berjaya dipindahkan.':chart ? 'Flowchart berjaya dipindahkan.' : 'Folder berjaya dipindahkan.' });
     } catch (err) {
         if (c) await c.rollback().catch(() => {});
         console.error('Sidebar MOVE Error:', err);

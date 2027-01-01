@@ -1,0 +1,143 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),express=require('express');
+const {MARKER,validateDocument,blankDocument,permission,DOCUMENT_CONTENT_TYPE}=require('../utils/document');
+const {createDocumentRouter}=require('../routes/document');
+const {createAccessMiddleware}=require('../middleware/subscription_access');
+const {createRequestSecurity}=require('../middleware/request_security');
+const blank=blankDocument();
+const document={...blank,paper:'Letter',orientation:'landscape',margins:{top:15,right:20,bottom:15,left:30},header:'ANZECO',footer:'Revision 00',body:'<script>plain text</script>'};
+test('document settings validate and strip extra fields',()=>{
+ assert.deepEqual(validateDocument(document),document);
+ for(const d of [{...document,paper:'A0'},{...document,orientation:'bad'},{...document,margins:{...document.margins,left:-1}},{...document,margins:{...document.margins,top:5}},{...document,margins:{top:180,bottom:180,left:100,right:100}},{...document,body:'😀'.repeat(20000)},{...document,headerEnabled:'true'}])assert.throws(()=>validateDocument(d),e=>e.status===400);
+ assert.equal(validateDocument({...document,html:'<img>'}).html,undefined);
+ assert.equal(validateDocument({...document,headerEnabled:false,margins:{...document.margins,top:0}}).margins.top,0);
+});
+const actor=(id,company_id,is_admin=0)=>({id,company_id,is_admin,status:'active',email_verified:1});
+const own={id:10,menu_scope:'company',company_id:5,user_id:null,menu_type:'module',target_url:MARKER,is_active:1,parent_id:null,access_visibility:'all',manage_mode:'selected',manage_targets:'[1,2]',permission_mode:'custom',menu_name:'Process'};
+const parent={...own,id:11,menu_type:'folder',target_url:null};
+const child={...own,id:12,parent_id:11,permission_mode:'inherit'};
+const personal={...own,id:13,menu_scope:'personal',company_id:null,user_id:1,manage_mode:'all'};
+const foreign={...own,id:14,company_id:6,manage_mode:'all'};
+test('permission uses existing tree visibility, context and content management',()=>{
+ const map=new Map([own,parent,child,personal,foreign].map(m=>[String(m.id),m]));
+ assert.equal(permission(actor(1,5,1),own,map),'manage');
+ assert.equal(permission(actor(2,5),child,map),'manage');
+ assert.equal(permission(actor(3,5),child,map),'view');
+ assert.equal(permission(actor(3,5),personal,map),'none');
+ assert.equal(permission(actor(1,5,1),foreign,map),'none');
+ assert.equal(permission(actor(1,5,1),parent,map),'none');
+ map.set('11',{...parent,access_visibility:'hidden'});
+ assert.equal(permission(actor(1,5,1),child,map),'none');
+});
+test('HTTP CRUD document protection, revision conflicts, subscription gates and request origin',async t=>{
+ const users=[actor(1,5,1),actor(2,5),actor(3,5),actor(4,6,1),{...actor(5,5,1),email_verified:0}];
+ let rows=[own,parent,child,personal,foreign],nextId=20;const documents=new Map([[10,{document_json:blank,revision:0}],[12,{document_json:blank,revision:0}],[13,{document_json:blank,revision:0}],[14,{document_json:blank,revision:0}]]);
+ let mode='active',writes=0,rollbacks=0;const now=1800000000;
+ const db={async getConnection(){return this;},async beginTransaction(){},async commit(){},async rollback(){rollbacks++;},release(){},async query(sql,args){
+  if(sql.includes('luqtech_company_billing'))return [[{provider_mode:'sandbox',status:mode,stripe_subscription_id:'sub_fixture',synced_at:now,period_start:now-100,period_end:now+100,access_ever_active:mode==='none'?0:1}]];
+  if(sql.includes('FROM companies'))return [[{id:args[0]}]];
+  if(sql.includes('FROM users')&&sql.includes('WHERE id'))return [users.filter(u=>u.id===args[0]&&(!sql.includes('AND company_id')||u.company_id===args[1]))];
+  if(sql.includes("is_admin='1'"))return [users.filter(u=>u.company_id===args[0]&&u.is_admin===1&&u.email_verified===1)];
+  if(sql.includes('FROM org_chart'))return [[]];
+  if(sql.includes('MAX(sort_order)'))return [[{next_order:99}]];
+  if(sql.includes('FROM sidebar_menus')&&sql.includes('ORDER BY'))return [rows.filter(m=>m.menu_scope==='company'?m.company_id===args[0]:m.user_id===args[1])];
+  if(sql.includes('FROM sidebar_menus')&&sql.includes('WHERE id'))return [rows.filter(m=>m.id===args[0])];
+  if(sql.includes('FROM sidebar_menus WHERE parent_id'))return [[]];
+  if(sql.includes('FROM workspace_items'))return [[]];
+  if(sql.startsWith('INSERT INTO sidebar_menus')){const keys=['company_id','user_id','parent_id','menu_scope','menu_name','menu_icon','menu_type','target_url','sort_order','access_visibility','access_targets','manage_mode','manage_targets','permission_mode'];const m={id:nextId++,is_active:1};keys.forEach((k,i)=>m[k]=args[i]);rows.push(m);return [{insertId:m.id}];}
+  if(sql.startsWith('INSERT INTO luqtech_role_audit'))return [{}];
+  if(sql.startsWith('INSERT INTO workspace_documents')){documents.set(args[0],{document_json:JSON.parse(args[1]),revision:0});return [{affectedRows:1}];}
+  if(sql.startsWith('SELECT document_json'))return [[documents.get(args[0])].filter(Boolean)];
+  if(sql.startsWith('UPDATE workspace_documents')){const d=documents.get(args[1]);if(d?.revision!==args[2])return [{affectedRows:0}];d.document_json=JSON.parse(args[0]);d.revision++;writes++;return [{affectedRows:1}];}
+  if(sql.startsWith('DELETE FROM workspace_documents')){documents.delete(args[0]);return [{affectedRows:1}];}
+  if(sql.startsWith('DELETE FROM sidebar_menus')){rows=rows.filter(m=>m.id!==args[0]);return [{affectedRows:1}];}
+  throw Error('Unexpected query '+sql);
+ }};
+ const key=require.resolve('../db/db');require.cache[key]={id:key,filename:key,loaded:true,exports:db};
+ const security=createRequestSecurity({APP_BASE_URL:'http://localhost:3000'});
+ const app=express();app.use('/api',security.originGuard);app.use(express.json(),(req,res,next)=>{req.user=users.find(u=>u.id===Number(req.get('x-test-user')));next();});app.use('/api',security.sessionGuard,createAccessMiddleware({pool:db,enabled:true,providerMode:'sandbox',clock:()=>now}).guard);
+ app.use('/api/sidebar',require('../routes/sidebar'));app.use('/api/documents',createDocumentRouter(db));
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>{server.closeAllConnections();return new Promise(r=>server.close(r));});
+ const req=(user,path,method='GET',body,origin='http://localhost:3000',contentType='application/json')=>fetch('http://127.0.0.1:'+server.address().port+'/api'+path,{method,headers:{'x-test-user':String(user),'content-type':contentType,origin},...(body?{body:JSON.stringify(body)}:{})});
+ const expect=async(response,status)=>{const body=await response.text();assert.equal(response.status,status,body);return JSON.parse(body||'{}');};
+ await expect(await req(0,'/documents/10'),401);
+ await expect(await req(4,'/documents/10'),404);
+ await expect(await req(5,'/documents/10'),403);
+ const rootView=await expect(await req(3,'/documents/10'),200);
+ assert.equal(rootView.can_edit,false);assert.equal(rootView.parent_folder_id,null);
+ const nestedView=await expect(await req(3,'/documents/12'),200);
+ assert.equal(nestedView.can_edit,false);assert.equal(nestedView.parent_folder_id,11);
+ assert.equal((await expect(await req(1,'/documents/12'),200)).parent_folder_id,11);
+ // Parent location follows the current stored tree, not a stale/caller-provided path.
+ rows=rows.map(m=>m.id===12?{...m,parent_id:null,permission_mode:'custom'}:m);
+ assert.equal((await expect(await req(1,'/documents/12?parent_folder_id=14'),200)).parent_folder_id,null);
+ rows=rows.map(m=>m.id===12?{...m,parent_id:14}:m);
+ const denied=await expect(await req(1,'/documents/12'),404);
+ assert.equal(Object.hasOwn(denied,'parent_folder_id'),false);
+ rows=rows.map(m=>m.id===12?{...child}:m);
+ rows=rows.map(m=>m.id===11?{...m,access_visibility:'hidden'}:m);
+ const hidden=await expect(await req(3,'/documents/12'),404);
+ assert.equal(Object.hasOwn(hidden,'parent_folder_id'),false);
+ rows=rows.map(m=>m.id===11?{...parent}:m);
+ await expect(await req(3,'/documents/10','PUT',{document,revision:0}),403);
+ await expect(await req(2,'/documents/10','PUT',{document,revision:0},'https://foreign.invalid'),403);
+ assert.equal((await expect(await req(2,'/documents/10','PUT',{document,revision:0}),200)).revision,1);
+ await expect(await req(1,'/documents/10','PUT',{document,revision:0}),409);
+ assert.equal(writes,1);
+ assert.deepEqual((await expect(await req(1,'/documents/10'),200)).document,document);
+ await expect(await req(2,'/documents/13'),404);
+ const {picture}=require('./document_image_fixture.cjs');
+ const C=require('../public/js/document_content');
+ const model=C.insertImage(C.fromDocument(document),'body',0,3,picture());
+ const rich=C.serialize(document,model);
+ assert.ok(Buffer.byteLength(JSON.stringify(rich))>100*1024);
+ const imagePut=(user,revision,doc=rich,origin='http://localhost:3000')=>req(user,'/documents/10','PUT',{document:doc,revision},origin,DOCUMENT_CONTENT_TYPE);
+ await expect(await imagePut(0,1),401);
+ await expect(await imagePut(3,1),403);
+ await expect(await imagePut(4,1),404);
+ await expect(await imagePut(2,1,rich,'https://foreign.invalid'),403);
+ assert.equal((await expect(await imagePut(2,1),200)).revision,2);
+ assert.deepEqual((await expect(await req(1,'/documents/10'),200)).document,rich);
+ await expect(await imagePut(1,1),409);
+ // A cached V1.0 client cannot strip pictures even with the fresh revision.
+ await expect(await req(1,'/documents/10','PUT',{document,revision:2}),409);
+ assert.deepEqual((await expect(await req(1,'/documents/10'),200)).document,rich);
+ // Normal JSON requests still work, but large custom requests are bounded.
+ await expect(await imagePut(1,2,{...rich,body:'x'.repeat(1600000)}),413);
+ await expect(await imagePut(1,2,{...rich,body:[{type:'text',text:'x'},{type:'image',mime:'image/svg+xml',data:'AAAA',widthMm:30},{type:'text',text:''}]}),400);
+ assert.equal(writes,2);
+ const R=require('../public/js/document_rich');
+ const rich3=R.convert(rich);
+ const table=R.makeTable(2,2);
+ table.rows[0][0]=[{type:'paragraph',align:'center',runs:[{text:'Engineering',font:'Cambria',size:16,bold:true}]}];
+ rich3.footer=[table];
+ await expect(await imagePut(3,2,rich3),403);
+ assert.equal((await expect(await imagePut(2,2,rich3),200)).revision,3);
+ assert.deepEqual((await expect(await req(1,'/documents/10'),200)).document,rich3);
+ await expect(await imagePut(1,3,rich),409);
+ await expect(await req(1,'/documents/10','PUT',{document,revision:3}),409);
+ assert.deepEqual((await expect(await req(1,'/documents/10'),200)).document,rich3);
+ assert.equal(writes,3);
+
+ const body={menu_scope:'company',menu_name:'New document',menu_type:'document'};
+ await expect(await req(2,'/sidebar/add','POST',body),403);
+ await expect(await req(1,'/sidebar/add','POST',{...body,menu_type:'module',target_url:MARKER}),400);
+ const nestedCreated=await expect(await req(2,'/sidebar/add','POST',{...body,parent_id:11,permission_mode:'inherit'}),200);
+ const nestedRow=rows.find(r=>r.id===nestedCreated.menu_id);
+ assert.equal(nestedRow.permission_mode,'inherit');assert.equal(nestedRow.parent_id,11);
+ assert.equal((await expect(await req(2,'/documents/'+nestedRow.id),200)).can_edit,true);
+ assert.equal((await expect(await req(3,'/documents/'+nestedRow.id),200)).can_edit,false);
+ const result=await expect(await req(1,'/sidebar/add','POST',body),200);
+ const created=rows.find(r=>r.id===result.menu_id);assert.equal(created.menu_type,'module');assert.equal(created.target_url,MARKER);
+ await expect(await req(1,'/documents/'+created.id),200);
+ await expect(await req(4,'/sidebar/delete/'+created.id,'DELETE'),403);
+ mode='canceled';
+ assert.equal((await expect(await req(1,'/documents/10'),200)).can_edit,false);
+ assert.equal((await expect(await req(1,'/documents/12'),200)).parent_folder_id,11);
+ await expect(await req(1,'/documents/10','PUT',{document,revision:2}),402);
+ await expect(await imagePut(1,2),402);
+ await expect(await req(1,'/sidebar/add','POST',body),402);
+ mode='none';await expect(await req(1,'/documents/10'),402);
+ mode='active';await expect(await req(1,'/sidebar/delete/'+created.id,'DELETE'),200);assert.equal(documents.has(created.id),false);
+ await expect(await req(1,'/documents/'+created.id),404);assert.ok(rollbacks>0);
+});

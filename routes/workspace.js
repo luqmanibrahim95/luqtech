@@ -7,10 +7,12 @@ const router = express.Router();
 const pool = require('../db/db');
 const access = require('./workspace_access');
 const {isFlowchart} = require('../utils/flowchart');
+const {isDocument}=require('../utils/document');
 const entryMutations=require('../utils/workspace_entry_mutations');
 
 const STORAGE_DIR = path.join(__dirname, '..', 'storage', 'workspace');
 fs.mkdirSync(STORAGE_DIR, { recursive: true });
+router.use('/forms',require('./luqform').createFormRouter(pool,STORAGE_DIR));
 
 const allowedMimeTypes = new Set([
   'application/pdf', 'application/msword',
@@ -100,7 +102,9 @@ router.get('/:menuId', async (req, res) => {
       .map(m=>({id:m.id,menu_name:m.menu_name,menu_icon:m.menu_icon,menu_scope:m.menu_scope,
         parent_id:m.parent_id,menu_type:m.menu_type,target_url:m.target_url,updated_at:m.updated_at,
         can_manage:access.treeManage(user,m,map)}));
-    res.json({ success: true, folder, folders: visibleFolders, flowcharts, items, can_manage:await access.contentManageable(pool,user,menuId) });
+    const documents = tree.filter(m=>isDocument(m)&&String(m.parent_id)===String(menuId)&&access.treeVisible(ctx,m,map))
+      .map(m=>({id:m.id,menu_name:m.menu_name,menu_icon:m.menu_icon,menu_scope:m.menu_scope,parent_id:m.parent_id,menu_type:m.menu_type,target_url:m.target_url,updated_at:m.updated_at,can_manage:access.treeManage(user,m,map)}));
+    res.json({ success: true, folder, folders: visibleFolders, flowcharts, documents, items, can_manage:await access.contentManageable(pool,user,menuId) });
   } catch (err) { return safeError(res, err, 'Gagal memuatkan kandungan Workspace.'); }
 });
 

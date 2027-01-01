@@ -236,3 +236,59 @@ test('Sidebar root download uses normal ZIP permission and stale-location checks
   await assert.rejects(planDownload(f.db,actor,10,{...body,entries:[root]},dir),{status:400});
   await assert.rejects(planDownload(f.db,actor,17,{entries:[entry(17,'folder','Foreign')],self_folder:true},dir),{status:404});
 });
+
+test('Document ZIP download includes visible diagrams only and verifies latest revision; same numeric file ID stays separate',async t=>{
+ const dir=await storage(t),f=fixture();
+ const chart=folder(11+100,10,'Inspection',{menu_type:'module',target_url:'/document.html'});
+ const nested=folder(112,12,'Nested flow',{menu_type:'module',target_url:'/document.html'});
+ const hidden=folder(113,15,'Hidden flow',{menu_type:'module',target_url:'/document.html'});
+ f.rows.push(chart,nested,hidden);
+ f.items.push(file(111,10,'Same ID.pdf','test.pdf'));
+ let revision=2;const old=f.db.query;
+ f.db.query=async(sql,args)=>sql.includes('FROM workspace_documents')?[[{document_json:JSON.stringify(require('../utils/document').blankDocument()),revision}]]:old(sql,args);
+ const plan=await planDownload(f.db,actor,10,request(root,entry(111,'document','Inspection'),entry(111,'file','Same ID.pdf'),loose),dir);
+ const output=unpack(await zip(plan));
+ assert.deepEqual(JSON.parse(output.get('Inspection.document.json').data),require('../utils/document').blankDocument());
+ assert.ok(output.has('RMU/Drawing/Nested flow.document.json'));assert.ok(output.has('Report.pdf'));assert.ok(output.has('Same ID.pdf'));
+ assert.ok(![...output.keys()].some(x=>x.includes('Hidden flow')));
+ await verifyPlanAccess(f.db,actor,plan);revision++;
+ await assert.rejects(verifyPlanAccess(f.db,actor,plan),{status:409});
+});
+
+test('Picture-bearing document ZIP contains the complete embedded picture and text',async t=>{
+ const dir=await storage(t),f=fixture();
+ const C=require('../public/js/document_content'),{picture}=require('./document_image_fixture.cjs'),{blankDocument}=require('../utils/document');
+ const old={...blankDocument(),header:'Company logo',body:'Preserve this body'};
+ const rich=C.serialize(old,C.insertImage(C.fromDocument(old),'header',0,7,picture()));
+ f.rows.push(folder(111,10,'Photo Report',{menu_type:'module',target_url:'/document.html'}));
+ const query=f.db.query;
+ f.db.query=async(sql,args)=>sql.includes('FROM workspace_documents')?[[{document_json:JSON.stringify(rich),revision:5}]]:query(sql,args);
+ const plan=await planDownload(f.db,actor,10,request(entry(111,'document','Photo Report')),dir);
+ const output=unpack(await zip(plan));
+ assert.deepEqual(JSON.parse(output.get('Photo Report.document.json').data),rich);
+ await verifyPlanAccess(f.db,actor,plan);
+});
+
+test('V1.2 document archive preserves rich text, tables and original picture bytes',async t=>{
+ const dir=await storage(t),f=fixture(),R=require('../public/js/document_rich'),{picture}=require('./document_image_fixture.cjs'),{blankDocument}=require('../utils/document');
+ const rich=R.convert(blankDocument()),table=R.makeTable(2,2);
+ table.rows[0][0]=[picture()];table.rows[0][1]=[{type:'paragraph',align:'right',runs:[{text:'Revision',font:'Cambria',size:14,italic:true}]}];rich.header=[table];
+ f.rows.push(folder(111,10,'Rich Report',{menu_type:'module',target_url:'/document.html'}));
+ const query=f.db.query;
+ f.db.query=async(sql,args)=>sql.includes('FROM workspace_documents')?[[{document_json:JSON.stringify(rich),revision:5}]]:query(sql,args);
+ const plan=await planDownload(f.db,actor,10,request(entry(111,'document','Rich Report')),dir);
+ assert.deepEqual(JSON.parse(unpack(await zip(plan)).get('Rich Report.document.json').data),rich);
+ await verifyPlanAccess(f.db,actor,plan);
+});
+
+test('Luqform downloads as its own file including form design and answers',async t=>{
+ const dir=await storage(t),f=fixture(),R=require('../public/js/document_rich'),F=require('../utils/luqform');
+ const d=R.convert(require('../utils/document').blankDocument());d.version=4;
+ d.body=[{type:'field',id:'f_title',name:'Title',placeholder:'',required:false}];
+ const form=F.updateAnswers(F.snapshot(d),{f_title:'Saved answer'});
+ await fs.writeFile(path.join(dir,'custom.lqform'),JSON.stringify(form));
+ f.items.push(file(71,10,'Inspection.lqform','custom.lqform',{mime_type:F.MIME}));
+ const plan=await planDownload(f.db,actor,10,request(entry(71,'file','Inspection.lqform'),loose),dir);
+ const output=unpack(await zip(plan));
+ assert.deepEqual(JSON.parse(output.get('Inspection.lqform').data),form);
+});

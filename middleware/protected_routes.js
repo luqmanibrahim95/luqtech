@@ -39,6 +39,16 @@ function mountProtectedAssets(app,{root,docs}){
     if(!req.user?.id)return res.redirect('/');
     return res.sendFile(path.join(root,'public','flowchart.html'));
   });
+  app.get('/luqform.html',(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(!req.user?.id)return res.redirect('/');
+    return res.sendFile(path.join(root,'public','luqform.html'));
+  });
+  app.get('/document.html',(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(!req.user?.id)return res.redirect('/');
+    return res.sendFile(path.join(root,'public','document.html'));
+  });
   const loginPage=(req,res)=>{
     res.set('Cache-Control','private, no-store');
     return res.sendFile(path.join(root,'public','index.html'));
